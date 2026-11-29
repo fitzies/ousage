@@ -153,6 +153,12 @@ private struct ListUsageRow: View {
                         .font(.system(size: 12, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(palette.text(window.pace, tint: tint))
+                    if let target = window.formattedPaceAllowance {
+                        Text("/ \(target)")
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
                     if let reset = window.designShortReset {
                         Text("·")
                             .foregroundStyle(.quaternary)

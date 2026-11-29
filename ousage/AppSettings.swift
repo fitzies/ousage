@@ -159,6 +159,8 @@ nonisolated enum MenuBarItem: String, CaseIterable, Codable, Identifiable, Senda
 final class AppSettings: ObservableObject {
     @Published var enabledMonitors: Set<SystemMonitor> { didSet { save() } }
     @Published var menuBarItems: [MenuBarItem] { didSet { save() } }
+    /// Labels typed in Settings, replacing an item's default prefix (e.g. "CW" instead of "W").
+    @Published private(set) var menuBarLabels: [MenuBarItem: String] { didSet { save() } }
     @Published var showsMenuBarIcons: Bool { didSet { save() } }
     @Published var colorsMenuBarByPace: Bool { didSet { save() } }
     @Published var speedTestInterval: SpeedTestInterval { didSet { save() } }
@@ -169,6 +171,8 @@ final class AppSettings: ObservableObject {
     private struct Stored: Codable {
         var enabledMonitors: Set<SystemMonitor>
         var menuBarItems: [MenuBarItem]
+        /// Optional so settings saved before custom labels existed still decode.
+        var menuBarLabels: [String: String]?
         var showsMenuBarIcons: Bool
         var colorsMenuBarByPace: Bool
         /// Optional so settings saved before speed tests existed still decode.
@@ -177,12 +181,14 @@ final class AppSettings: ObservableObject {
         init(
             enabledMonitors: Set<SystemMonitor>,
             menuBarItems: [MenuBarItem],
+            menuBarLabels: [String: String]? = nil,
             showsMenuBarIcons: Bool,
             colorsMenuBarByPace: Bool,
             speedTestInterval: SpeedTestInterval?
         ) {
             self.enabledMonitors = enabledMonitors
             self.menuBarItems = menuBarItems
+            self.menuBarLabels = menuBarLabels
             self.showsMenuBarIcons = showsMenuBarIcons
             self.colorsMenuBarByPace = colorsMenuBarByPace
             self.speedTestInterval = speedTestInterval
@@ -194,6 +200,7 @@ final class AppSettings: ObservableObject {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             enabledMonitors = Set(try container.decode([String].self, forKey: .enabledMonitors).compactMap(SystemMonitor.init(rawValue:)))
             menuBarItems = try container.decode([String].self, forKey: .menuBarItems).compactMap(MenuBarItem.init(rawValue:))
+            menuBarLabels = try? container.decodeIfPresent([String: String].self, forKey: .menuBarLabels)
             showsMenuBarIcons = try container.decode(Bool.self, forKey: .showsMenuBarIcons)
             colorsMenuBarByPace = try container.decode(Bool.self, forKey: .colorsMenuBarByPace)
             speedTestInterval = try container.decodeIfPresent(SpeedTestInterval.self, forKey: .speedTestInterval)
@@ -215,6 +222,10 @@ final class AppSettings: ObservableObject {
 
         enabledMonitors = stored.enabledMonitors
         menuBarItems = stored.menuBarItems
+        // Labels for items that no longer exist (like Grok's) are dropped.
+        menuBarLabels = (stored.menuBarLabels ?? [:]).reduce(into: [:]) { labels, entry in
+            if let item = MenuBarItem(rawValue: entry.key) { labels[item] = entry.value }
+        }
         showsMenuBarIcons = stored.showsMenuBarIcons
         colorsMenuBarByPace = stored.colorsMenuBarByPace
         speedTestInterval = stored.speedTestInterval ?? .hour
@@ -255,6 +266,26 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    /// The prefix drawn before an item's value: the custom label if one is set, else the default.
+    func label(for item: MenuBarItem) -> String? {
+        if let custom = menuBarLabels[item]?.trimmingCharacters(in: .whitespaces), !custom.isEmpty {
+            return custom
+        }
+        return item.shortLabel
+    }
+
+    /// Clearing the text goes back to the default label.
+    func setLabel(_ text: String, for item: MenuBarItem) {
+        let label = String(text.filter { !$0.isNewline }.prefix(Self.maxLabelLength))
+        if label.trimmingCharacters(in: .whitespaces).isEmpty {
+            menuBarLabels[item] = nil
+        } else {
+            menuBarLabels[item] = label
+        }
+    }
+
+    static let maxLabelLength = 6
+
     /// Places `item` where `target` is, shifting the rest along.
     func moveMenuBarItem(_ item: MenuBarItem, to target: MenuBarItem) {
         guard item != target,
@@ -270,6 +301,7 @@ final class AppSettings: ObservableObject {
         let stored = Stored(
             enabledMonitors: enabledMonitors,
             menuBarItems: menuBarItems,
+            menuBarLabels: Dictionary(uniqueKeysWithValues: menuBarLabels.map { ($0.key.rawValue, $0.value) }),
             showsMenuBarIcons: showsMenuBarIcons,
             colorsMenuBarByPace: colorsMenuBarByPace,
             speedTestInterval: speedTestInterval

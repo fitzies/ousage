@@ -191,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func balanceSegment(_ item: MenuBarItem, _ balance: ProviderBalance?) -> MenuBarSegment {
         MenuBarSegment(
             source: item.source,
-            label: nil,
+            label: settings.label(for: item),
             value: balance?.formatted ?? "$—",
             color: balance == nil ? .secondaryLabelColor : .labelColor
         )
@@ -200,12 +200,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Turns yellow or red while the window is running ahead of an even pace.
     private func usageSegment(_ item: MenuBarItem, _ window: UsageWindow?) -> MenuBarSegment {
         guard let window else {
-            return MenuBarSegment(source: item.source, label: item.shortLabel, value: "—", color: .secondaryLabelColor)
+            return MenuBarSegment(source: item.source, label: settings.label(for: item), value: "—", color: .secondaryLabelColor)
         }
         let paceColor = settings.colorsMenuBarByPace ? Self.overPaceColor(window.pace) : nil
         return MenuBarSegment(
             source: item.source,
-            label: item.shortLabel,
+            label: settings.label(for: item),
             value: window.formattedPercent,
             color: paceColor ?? .labelColor
         )
@@ -214,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func networkSpeed(_ item: MenuBarItem, _ bitsPerSecond: Double?) -> MenuBarSegment {
         MenuBarSegment(
             source: item.source,
-            label: item.shortLabel,
+            label: settings.label(for: item),
             value: bitsPerSecond.map(SpeedSample.formatBits) ?? "—",
             color: bitsPerSecond == nil ? .secondaryLabelColor : .labelColor
         )
@@ -224,10 +224,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func diskSpeed(_ item: MenuBarItem, _ bytesPerSecond: Double?) -> MenuBarSegment {
         MenuBarSegment(
             source: item.source,
-            label: item.shortLabel,
+            label: settings.label(for: item),
             value: bytesPerSecond.map(SpeedSample.formatBytes) ?? "—",
             color: bytesPerSecond == nil ? .secondaryLabelColor : .labelColor,
-            widthTemplate: "\(item.shortLabel ?? "") 888 MB/s"
+            widthTemplate: "\(settings.label(for: item) ?? "") 888 MB/s"
         )
     }
 

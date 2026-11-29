@@ -533,6 +533,20 @@ private struct MenuBarPane: View {
                 Text("Drag to reorder, click to remove. Everything stays in the popup either way.")
             }
 
+            if !visibleItems.isEmpty {
+                SettingsSection(title: "Labels", glyph: "character.cursor.ibeam") {
+                    ForEach(visibleItems) { item in
+                        SettingsRow {
+                            sourceLabel(item.source, item: item)
+                        } control: {
+                            MenuBarLabelField(settings: settings, item: item)
+                        }
+                    }
+                } footer: {
+                    Text("Shown before each value, up to \(AppSettings.maxLabelLength) characters. Clear a label to use the default.")
+                }
+            }
+
             SettingsSection(title: "Add", glyph: "plus") {
                 ForEach(availableSources, id: \.self) { source in
                     SettingsRow {
@@ -563,13 +577,68 @@ private struct MenuBarPane: View {
         return sources.filter { settings.isAvailable($0, providers: usage.availableProviders) }
     }
 
+    /// The source's name and logo, followed by the item's name when one is given.
     @ViewBuilder
-    private func sourceLabel(_ source: MenuBarSource) -> some View {
+    private func sourceLabel(_ source: MenuBarSource, item: MenuBarItem? = nil) -> some View {
+        let suffix = item.map { " \($0.title)" } ?? ""
         switch source {
         case .provider(let provider):
-            RowLabel(title: provider.title, asset: provider.icon, color: provider.color)
+            RowLabel(title: provider.title + suffix, asset: provider.icon, color: provider.color)
         case .system(let monitor):
-            RowLabel(title: monitor.title, symbol: monitor.symbol, color: monitor.color)
+            RowLabel(title: monitor.title + suffix, symbol: monitor.symbol, color: monitor.color)
+        }
+    }
+}
+
+/// A small inline field for an item's menu bar label, showing the default as a placeholder.
+private struct MenuBarLabelField: View {
+    @ObservedObject var settings: AppSettings
+    let item: MenuBarItem
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+
+    private var isCustom: Bool { settings.menuBarLabels[item] != nil }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if isCustom {
+                Button {
+                    withAnimation(.snappy) { text = "" }
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Use “\(item.shortLabel ?? "no label")”")
+                .transition(.opacity)
+            }
+
+            TextField("Label", text: $text, prompt: Text(item.shortLabel ?? "None"))
+            .labelsHidden()
+            .textFieldStyle(.plain)
+            .focused($isFocused)
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .multilineTextAlignment(.center)
+            .frame(width: 56)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Tone.chip))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(isFocused ? Color.accentColor.opacity(0.7) : .clear, lineWidth: 1)
+            )
+            .accessibilityLabel("Menu bar label for \(item.title)")
+            .onAppear { text = settings.menuBarLabels[item] ?? "" }
+            .onChange(of: text) { _, newValue in
+                let clamped = String(newValue.filter { !$0.isNewline }.prefix(AppSettings.maxLabelLength))
+                if clamped != newValue {
+                    text = clamped
+                } else {
+                    withAnimation(.snappy) { settings.setLabel(clamped, for: item) }
+                }
+            }
         }
     }
 }
