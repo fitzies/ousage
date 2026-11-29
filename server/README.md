@@ -21,7 +21,7 @@ When a fetch fails, the provider keeps its last values, and `error` says why the
 
 ## API
 
-- `GET /usage` returns the snapshot (see `src/types.ts`).
+- `GET /usage` returns the snapshot (see `src/types.ts`). Window ids are the same for every provider: `five_hour`, `weekly`, `monthly`, or `weekly_<model>`. Each window has a `label` ("5-hour") and a `shortLabel` ("5h").
 - `POST /refresh` fetches every provider not fetched in the last 30 seconds, then returns the snapshot.
 - `GET /health`
 

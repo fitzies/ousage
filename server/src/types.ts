@@ -1,7 +1,12 @@
-/** One usage limit, such as Claude's 5-hour window. */
+/**
+ * One usage limit, such as Claude's 5-hour window.
+ * `id` is the same across providers: `five_hour`, `weekly`, `monthly`, or `weekly_<model>`.
+ */
 export type UsageWindow = {
   id: string;
   label: string;
+  /** For compact layouts, for example "5h", "Week" or "Fable". */
+  shortLabel: string;
   /** 0–100. */
   usedPercent: number;
   /** Null when the window has no fixed length (for example a billing month). */
