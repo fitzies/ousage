@@ -37,21 +37,22 @@ export const opencode: Provider<OpenCodeLogin> = {
 
     const usage = body?.usage ?? {};
     const windows = [
-      window("rolling", "5-hour", usage.rolling, 300),
-      window("weekly", "Weekly", usage.weekly, 10_080),
-      window("monthly", "Monthly", usage.monthly, null),
+      window("five_hour", "5-hour", "5h", usage.rolling, 300),
+      window("weekly", "Weekly", "Week", usage.weekly, 10_080),
+      window("monthly", "Monthly", "Month", usage.monthly, null),
     ].filter((w): w is UsageWindow => w !== null);
     if (windows.length === 0) throw new ProviderError("OpenCode returned usage in an unexpected format.");
     return { plan: "Go", windows };
   },
 };
 
-function window(id: string, label: string, raw: any, windowMinutes: number | null): UsageWindow | null {
+function window(id: string, label: string, shortLabel: string, raw: any, windowMinutes: number | null): UsageWindow | null {
   const percent = typeof raw?.percent === "number" ? raw.percent : typeof raw?.usagePercent === "number" ? raw.usagePercent : undefined;
   if (percent === undefined) return null;
   return {
     id,
     label,
+    shortLabel,
     usedPercent: raw.status === "rate-limited" ? 100 : clampPercent(percent),
     windowMinutes,
     resetsAt: isoFromString(raw.resetsAt),

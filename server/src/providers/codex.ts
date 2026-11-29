@@ -46,14 +46,16 @@ function windowsFrom(raws: { usedPercent: unknown; minutes: unknown; resetsAt: u
   for (const raw of raws) {
     if (typeof raw.usedPercent !== "number" || typeof raw.minutes !== "number") continue;
     const minutes = raw.minutes;
-    const [id, label] =
-      Math.abs(minutes - 300) <= 2 ? ["five_hour", "5-hour"]
-      : Math.abs(minutes - 10_080) <= 2 ? ["weekly", "Weekly"]
-      : minutes >= 40_000 && minutes <= 45_000 ? ["monthly", "Monthly"]
-      : [`window_${Math.round(minutes)}`, `${Math.round(minutes / 60)}-hour`];
+    const hours = Math.round(minutes / 60);
+    const [id, label, shortLabel] =
+      Math.abs(minutes - 300) <= 2 ? ["five_hour", "5-hour", "5h"]
+      : Math.abs(minutes - 10_080) <= 2 ? ["weekly", "Weekly", "Week"]
+      : minutes >= 40_000 && minutes <= 45_000 ? ["monthly", "Monthly", "Month"]
+      : [`window_${Math.round(minutes)}`, `${hours}-hour`, `${hours}h`];
     windows.push({
       id,
       label,
+      shortLabel,
       usedPercent: clampPercent(raw.usedPercent),
       windowMinutes: minutes,
       resetsAt: isoFromSeconds(raw.resetsAt),

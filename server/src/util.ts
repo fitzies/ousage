@@ -42,7 +42,7 @@ export async function findExecutable(name: string, extra: string[] = []): Promis
   return undefined;
 }
 
-export type HTTPResult = { status: number; body: any; text: string };
+export type HTTPResult = { status: number; body: any; text: string; headers: Headers };
 
 /** GET with a timeout. Network failures become a ProviderError. */
 export async function getJSON(url: string, headers: Record<string, string>, label: string): Promise<HTTPResult> {
@@ -61,7 +61,17 @@ export async function getJSON(url: string, headers: Record<string, string>, labe
   try {
     body = JSON.parse(text);
   } catch {}
-  return { status: response.status, body, text };
+  return { status: response.status, body, text, headers: response.headers };
+}
+
+/** `Retry-After` in milliseconds (seconds or an HTTP date), or `fallbackMs` when it's missing. */
+export function retryAfterMs(headers: Headers, fallbackMs: number): number {
+  const value = headers.get("retry-after")?.trim();
+  if (!value) return fallbackMs;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? fallbackMs : Math.max(0, date - Date.now());
 }
 
 export function clampPercent(value: number): number {
