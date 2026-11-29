@@ -6,15 +6,26 @@
 import Combine
 import Foundation
 
+/// Providers this app has icons and menu bar items for. Which ones show is up to the usage server:
+/// a provider appears when the server finds a login for it.
 nonisolated enum Provider: String, CaseIterable, Codable, Identifiable, Sendable {
     case claude
     case codex
     case openCode
     case openRouter
-    case grok
-    case cursor
 
     var id: String { rawValue }
+
+    /// The `id` the usage server uses.
+    init?(serverID: String) {
+        switch serverID {
+        case "claude": self = .claude
+        case "codex": self = .codex
+        case "opencode": self = .openCode
+        case "openrouter": self = .openRouter
+        default: return nil
+        }
+    }
 
     var title: String {
         switch self {
@@ -22,8 +33,6 @@ nonisolated enum Provider: String, CaseIterable, Codable, Identifiable, Sendable
         case .codex: "Codex"
         case .openCode: "OpenCode Go"
         case .openRouter: "OpenRouter"
-        case .grok: "Grok"
-        case .cursor: "Cursor"
         }
     }
 
@@ -33,8 +42,6 @@ nonisolated enum Provider: String, CaseIterable, Codable, Identifiable, Sendable
         case .codex: "CodexIcon"
         case .openCode: "OpenCodeIcon"
         case .openRouter: "OpenRouterIcon"
-        case .grok: "GrokIcon"
-        case .cursor: "CursorIcon"
         }
     }
 }
@@ -84,12 +91,6 @@ nonisolated enum MenuBarItem: String, CaseIterable, Codable, Identifiable, Senda
     case openCodeWeekly
     case openCodeMonthly
     case openRouterBalance
-    case grokSuperGrok
-    /// Raw value predates the SuperGrok items, so saved settings still decode.
-    case grokBot = "grokWeekly"
-    case cursorTotal
-    case cursorAuto
-    case cursorAPI
     case networkDownload
     case networkUpload
     case diskRead
@@ -103,10 +104,19 @@ nonisolated enum MenuBarItem: String, CaseIterable, Codable, Identifiable, Senda
         case .codexFiveHour, .codexWeekly, .codexMonthly: .provider(.codex)
         case .openCodeFiveHour, .openCodeWeekly, .openCodeMonthly: .provider(.openCode)
         case .openRouterBalance: .provider(.openRouter)
-        case .grokSuperGrok, .grokBot: .provider(.grok)
-        case .cursorTotal, .cursorAuto, .cursorAPI: .provider(.cursor)
         case .networkDownload, .networkUpload: .system(.network)
         case .diskRead, .diskWrite: .system(.disk)
+        }
+    }
+
+    /// The usage server's window `id`, for items that show a usage window.
+    var windowID: String? {
+        switch self {
+        case .claudeFiveHour, .codexFiveHour, .openCodeFiveHour: "five_hour"
+        case .claudeWeekly, .codexWeekly, .openCodeWeekly: "weekly"
+        case .claudeFable: "weekly_fable"
+        case .codexMonthly, .openCodeMonthly: "monthly"
+        case .openRouterBalance, .networkDownload, .networkUpload, .diskRead, .diskWrite: nil
         }
     }
 
@@ -114,14 +124,10 @@ nonisolated enum MenuBarItem: String, CaseIterable, Codable, Identifiable, Senda
     var title: String {
         switch self {
         case .claudeFiveHour, .codexFiveHour, .openCodeFiveHour: "5h"
-        case .claudeWeekly, .codexWeekly, .openCodeWeekly, .grokSuperGrok: "Week"
+        case .claudeWeekly, .codexWeekly, .openCodeWeekly: "Week"
         case .claudeFable: "Fable"
         case .codexMonthly, .openCodeMonthly: "Month"
         case .openRouterBalance: "Balance"
-        case .grokBot: "Grok Bot"
-        case .cursorTotal: "Total"
-        case .cursorAuto: "Auto"
-        case .cursorAPI: "API"
         case .networkDownload: "Download"
         case .networkUpload: "Upload"
         case .diskRead: "Read"
@@ -133,14 +139,10 @@ nonisolated enum MenuBarItem: String, CaseIterable, Codable, Identifiable, Senda
     var shortLabel: String? {
         switch self {
         case .claudeFiveHour, .codexFiveHour, .openCodeFiveHour: "H"
-        case .claudeWeekly, .codexWeekly, .openCodeWeekly, .grokSuperGrok: "W"
+        case .claudeWeekly, .codexWeekly, .openCodeWeekly: "W"
         case .claudeFable: "F"
         case .codexMonthly, .openCodeMonthly: "M"
         case .openRouterBalance: nil
-        case .grokBot: "B"
-        case .cursorTotal: "T"
-        case .cursorAuto: "A"
-        case .cursorAPI: "API"
         case .networkDownload: "↓"
         case .networkUpload: "↑"
         case .diskRead: "R"
@@ -155,9 +157,12 @@ nonisolated enum MenuBarItem: String, CaseIterable, Codable, Identifiable, Senda
 
 @MainActor
 final class AppSettings: ObservableObject {
-    @Published var enabledProviders: Set<Provider> { didSet { save() } }
+    /// Providers the usage server reports but that are turned off here, e.g. a plan you no longer pay for.
+    @Published var hiddenProviders: Set<Provider> { didSet { save() } }
     @Published var enabledMonitors: Set<SystemMonitor> { didSet { save() } }
     @Published var menuBarItems: [MenuBarItem] { didSet { save() } }
+    /// Labels typed in Settings, replacing an item's default prefix (e.g. "CW" instead of "W").
+    @Published private(set) var menuBarLabels: [MenuBarItem: String] { didSet { save() } }
     @Published var showsMenuBarIcons: Bool { didSet { save() } }
     @Published var colorsMenuBarByPace: Bool { didSet { save() } }
     @Published var speedTestInterval: SpeedTestInterval { didSet { save() } }
@@ -166,110 +171,118 @@ final class AppSettings: ObservableObject {
     private static let key = "settings.v1"
 
     private struct Stored: Codable {
-        var enabledProviders: Set<Provider>
+        var hiddenProviders: Set<Provider>
         var enabledMonitors: Set<SystemMonitor>
         var menuBarItems: [MenuBarItem]
+        /// Optional so settings saved before custom labels existed still decode.
+        var menuBarLabels: [String: String]?
         var showsMenuBarIcons: Bool
         var colorsMenuBarByPace: Bool
         /// Optional so settings saved before speed tests existed still decode.
         var speedTestInterval: SpeedTestInterval?
-        /// Providers that existed when these settings were saved, so newly added ones can be
-        /// turned on once if they're signed in. Missing in settings saved before Cursor existed.
-        var knownProviders: Set<Provider>?
 
         init(
-            enabledProviders: Set<Provider>,
+            hiddenProviders: Set<Provider> = [],
             enabledMonitors: Set<SystemMonitor>,
             menuBarItems: [MenuBarItem],
+            menuBarLabels: [String: String]? = nil,
             showsMenuBarIcons: Bool,
             colorsMenuBarByPace: Bool,
-            speedTestInterval: SpeedTestInterval?,
-            knownProviders: Set<Provider>? = Set(Provider.allCases)
+            speedTestInterval: SpeedTestInterval?
         ) {
-            self.enabledProviders = enabledProviders
+            self.hiddenProviders = hiddenProviders
             self.enabledMonitors = enabledMonitors
             self.menuBarItems = menuBarItems
+            self.menuBarLabels = menuBarLabels
             self.showsMenuBarIcons = showsMenuBarIcons
             self.colorsMenuBarByPace = colorsMenuBarByPace
             self.speedTestInterval = speedTestInterval
-            self.knownProviders = knownProviders
         }
 
-        /// Skips menu bar items that no longer exist (like Grok's old 2h limit) instead of resetting everything.
+        /// Skips menu bar items that no longer exist (Grok's and Cursor's) instead of resetting everything.
+        /// Settings saved before the usage server hold `enabledProviders` instead of `hiddenProviders`:
+        /// providers that were turned off then start hidden.
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            enabledProviders = try container.decode(Set<Provider>.self, forKey: .enabledProviders)
-            enabledMonitors = try container.decode(Set<SystemMonitor>.self, forKey: .enabledMonitors)
+            if let hidden = try container.decodeIfPresent([String].self, forKey: .hiddenProviders) {
+                hiddenProviders = Set(hidden.compactMap(Provider.init(rawValue:)))
+            } else if let enabled = try decoder.container(keyedBy: LegacyKeys.self).decodeIfPresent([String].self, forKey: .enabledProviders) {
+                hiddenProviders = Set(Provider.allCases).subtracting(enabled.compactMap(Provider.init(rawValue:)))
+            } else {
+                hiddenProviders = []
+            }
+            enabledMonitors = Set(try container.decode([String].self, forKey: .enabledMonitors).compactMap(SystemMonitor.init(rawValue:)))
             menuBarItems = try container.decode([String].self, forKey: .menuBarItems).compactMap(MenuBarItem.init(rawValue:))
+            menuBarLabels = try? container.decodeIfPresent([String: String].self, forKey: .menuBarLabels)
             showsMenuBarIcons = try container.decode(Bool.self, forKey: .showsMenuBarIcons)
             colorsMenuBarByPace = try container.decode(Bool.self, forKey: .colorsMenuBarByPace)
             speedTestInterval = try container.decodeIfPresent(SpeedTestInterval.self, forKey: .speedTestInterval)
-            knownProviders = try? container.decodeIfPresent([String].self, forKey: .knownProviders)
-                .map { Set($0.compactMap(Provider.init(rawValue:))) }
+        }
+
+        private enum LegacyKeys: String, CodingKey {
+            case enabledProviders
         }
     }
 
-    /// Without saved settings, starts from whatever is signed in on this Mac.
-    init(defaults: UserDefaults = .standard, detected: Set<Provider>) {
+    init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
         let stored = defaults.data(forKey: Self.key)
             .flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
-            ?? Self.initialSettings(detected: detected)
+            ?? Stored(
+                enabledMonitors: [.network, .disk],
+                menuBarItems: [.claudeFiveHour, .claudeWeekly],
+                showsMenuBarIcons: false,
+                colorsMenuBarByPace: true,
+                speedTestInterval: .hour
+            )
 
-        // Providers added since these settings were saved start on when they're signed in.
-        let known = stored.knownProviders ?? Set(Provider.allCases).subtracting([.cursor])
-        enabledProviders = stored.enabledProviders.union(detected.subtracting(known))
+        hiddenProviders = stored.hiddenProviders
         enabledMonitors = stored.enabledMonitors
         menuBarItems = stored.menuBarItems
+        // Labels for items that no longer exist (like Grok's) are dropped.
+        menuBarLabels = (stored.menuBarLabels ?? [:]).reduce(into: [:]) { labels, entry in
+            if let item = MenuBarItem(rawValue: entry.key) { labels[item] = entry.value }
+        }
         showsMenuBarIcons = stored.showsMenuBarIcons
         colorsMenuBarByPace = stored.colorsMenuBarByPace
         speedTestInterval = stored.speedTestInterval ?? .hour
         save()
     }
 
-    private static func initialSettings(detected: Set<Provider>) -> Stored {
-        let menuBarItems: [MenuBarItem] = if detected.contains(.claude) {
-            [.claudeFiveHour, .claudeWeekly]
-        } else if detected.contains(.codex) {
-            [.codexFiveHour, .codexWeekly]
-        } else {
-            [.networkDownload, .networkUpload]
-        }
-
-        return Stored(
-            enabledProviders: detected,
-            enabledMonitors: [.network, .disk],
-            menuBarItems: menuBarItems,
-            showsMenuBarIcons: false,
-            colorsMenuBarByPace: true,
-            speedTestInterval: .hour
-        )
+    func isEnabled(_ monitor: SystemMonitor) -> Bool {
+        enabledMonitors.contains(monitor)
     }
 
-    func isEnabled(_ source: MenuBarSource) -> Bool {
+    func setEnabled(_ enabled: Bool, for monitor: SystemMonitor) {
+        if enabled {
+            enabledMonitors.insert(monitor)
+        } else {
+            enabledMonitors.remove(monitor)
+            menuBarItems.removeAll { $0.source == .system(monitor) }
+        }
+    }
+
+    func shows(_ provider: Provider) -> Bool {
+        !hiddenProviders.contains(provider)
+    }
+
+    func setShown(_ shown: Bool, for provider: Provider) {
+        if shown { hiddenProviders.remove(provider) } else { hiddenProviders.insert(provider) }
+    }
+
+    /// Whether a source can be shown: providers when the usage server reports them and they aren't hidden,
+    /// monitors when they're on.
+    func isAvailable(_ source: MenuBarSource, providers: Set<Provider>) -> Bool {
         switch source {
-        case .provider(let provider): enabledProviders.contains(provider)
+        case .provider(let provider): providers.contains(provider) && shows(provider)
         case .system(let monitor): enabledMonitors.contains(monitor)
         }
     }
 
-    func setEnabled(_ enabled: Bool, for source: MenuBarSource) {
-        switch source {
-        case .provider(let provider):
-            if enabled { enabledProviders.insert(provider) } else { enabledProviders.remove(provider) }
-        case .system(let monitor):
-            if enabled { enabledMonitors.insert(monitor) } else { enabledMonitors.remove(monitor) }
-        }
-
-        if !enabled {
-            menuBarItems.removeAll { $0.source == source }
-        }
-    }
-
-    /// Items to draw, skipping any whose source has since been turned off.
-    var visibleMenuBarItems: [MenuBarItem] {
-        menuBarItems.filter { isEnabled($0.source) }
+    /// Items to draw, skipping any whose source isn't available. They come back when it is.
+    func visibleMenuBarItems(providers: Set<Provider>) -> [MenuBarItem] {
+        menuBarItems.filter { isAvailable($0.source, providers: providers) }
     }
 
     func toggleMenuBarItem(_ item: MenuBarItem) {
@@ -279,6 +292,26 @@ final class AppSettings: ObservableObject {
             menuBarItems.append(item)
         }
     }
+
+    /// The prefix drawn before an item's value: the custom label if one is set, else the default.
+    func label(for item: MenuBarItem) -> String? {
+        if let custom = menuBarLabels[item]?.trimmingCharacters(in: .whitespaces), !custom.isEmpty {
+            return custom
+        }
+        return item.shortLabel
+    }
+
+    /// Clearing the text goes back to the default label.
+    func setLabel(_ text: String, for item: MenuBarItem) {
+        let label = String(text.filter { !$0.isNewline }.prefix(Self.maxLabelLength))
+        if label.trimmingCharacters(in: .whitespaces).isEmpty {
+            menuBarLabels[item] = nil
+        } else {
+            menuBarLabels[item] = label
+        }
+    }
+
+    static let maxLabelLength = 6
 
     /// Places `item` where `target` is, shifting the rest along.
     func moveMenuBarItem(_ item: MenuBarItem, to target: MenuBarItem) {
@@ -293,43 +326,16 @@ final class AppSettings: ObservableObject {
 
     private func save() {
         let stored = Stored(
-            enabledProviders: enabledProviders,
+            hiddenProviders: hiddenProviders,
             enabledMonitors: enabledMonitors,
             menuBarItems: menuBarItems,
+            menuBarLabels: Dictionary(uniqueKeysWithValues: menuBarLabels.map { ($0.key.rawValue, $0.value) }),
             showsMenuBarIcons: showsMenuBarIcons,
             colorsMenuBarByPace: colorsMenuBarByPace,
             speedTestInterval: speedTestInterval
         )
         if let data = try? JSONEncoder().encode(stored) {
             defaults.set(data, forKey: Self.key)
-        }
-    }
-}
-
-/// Looks for each tool's sign-in on this Mac without reading any secrets.
-nonisolated enum ProviderDetection {
-    static func isSignedIn(_ provider: Provider) -> Bool {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        switch provider {
-        case .claude:
-            return FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude").path)
-        case .codex:
-            guard let data = try? Data(contentsOf: home.appendingPathComponent(".codex/auth.json")),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return false
-            }
-            return object["tokens"] != nil
-        case .cursor:
-            return CursorAuth.exists()
-        case .grok:
-            if GrokCLIAuth.exists { return true }
-            guard let data = try? Data(contentsOf: GrokBotFiles.secrets),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return false
-            }
-            return object["cursor-accounts"] != nil
-        case .openCode, .openRouter:
-            return false
         }
     }
 }

@@ -2,7 +2,7 @@
 //  DesignVariant.swift
 //  ousage
 //
-//  Design exploration: a switchable set of popover layouts that all read the same live stores.
+//  Design exploration: a switchable set of popover layouts that all read the same live data.
 //  The compact list lives in ConceptB_List.swift; this file holds the shared model and helpers.
 //
 
@@ -45,13 +45,13 @@ enum DesignVariant: String, CaseIterable, Identifiable {
 
 // MARK: - Shared model
 
-/// Everything a popover design needs, flattened out of the individual stores.
+/// Everything a popover design needs, flattened out of the usage server's snapshot.
 /// Designs render this; `live(...)` builds it from the real stores and `sample` builds it for previews.
 struct PopoverModel {
     struct Metric: Identifiable {
         enum Kind {
             /// A rate-limit window; `nil` means the provider has it but it isn't available right now.
-            case usage(CodexUsageWindow?)
+            case usage(UsageWindow?)
             /// A free-form value such as a balance or a speed; `nil` while unmeasured.
             case value(String?)
         }
@@ -60,7 +60,7 @@ struct PopoverModel {
         let label: String
         let kind: Kind
 
-        var window: CodexUsageWindow? {
+        var window: UsageWindow? {
             if case .usage(let window) = kind { return window }
             return nil
         }
@@ -75,7 +75,7 @@ struct PopoverModel {
             return false
         }
 
-        static func usage(_ label: String, _ window: CodexUsageWindow?) -> Metric {
+        static func usage(_ label: String, _ window: UsageWindow?) -> Metric {
             Metric(id: label, label: label, kind: .usage(window))
         }
 
@@ -135,26 +135,22 @@ struct PopoverModel {
             switch source {
             case .provider(.claude): Color(red: 0.85, green: 0.47, blue: 0.34)
             case .provider(.codex): Color(red: 0.06, green: 0.64, blue: 0.52)
-            case .provider(.grok): Color(red: 0.42, green: 0.40, blue: 0.80)
             case .provider(.openCode): Color(red: 0.25, green: 0.56, blue: 0.95)
             case .provider(.openRouter): Color(red: 0.55, green: 0.38, blue: 0.85)
             case .monitor(.network): Color(red: 0.20, green: 0.66, blue: 0.86)
             case .monitor(.disk): Color(white: 0.55)
-            case .provider(.cursor): Color(white: 0.35)
-            // Providers added later fall back to a neutral tint until given one.
-            default: Color(white: 0.45)
             }
         }
 
         var usageMetrics: [Metric] { metrics.filter(\.isUsage) }
 
         /// The window that's furthest ahead of an even pace, or the fullest one if pace is unknown.
-        var tightestWindow: (label: String, window: CodexUsageWindow)? {
+        var tightestWindow: (label: String, window: UsageWindow)? {
             let windows = metrics.compactMap { metric in metric.window.map { (metric.label, $0) } }
             return windows.max { lhs, rhs in Self.urgency(lhs.1) < Self.urgency(rhs.1) }
         }
 
-        static func urgency(_ window: CodexUsageWindow) -> Double {
+        static func urgency(_ window: UsageWindow) -> Double {
             let overPace = window.paceAllowancePercent.map { window.clampedPercent - $0 } ?? 0
             return overPace * 2 + window.clampedPercent
         }
@@ -162,6 +158,14 @@ struct PopoverModel {
 
     var providers: [Panel]
     var monitors: [Panel]
+    struct Notice {
+        let text: String
+        /// Problems (the server can't be reached) rather than status (connecting).
+        let isWarning: Bool
+    }
+
+    /// About the usage server itself, for example when it can't be reached.
+    var notice: Notice? = nil
     var isRefreshing: Bool
     var refresh: () -> Void
     var openSettings: () -> Void
@@ -176,7 +180,7 @@ struct PopoverModel {
     }
 
     /// The single window worth a hero treatment.
-    var hero: (panel: Panel, label: String, window: CodexUsageWindow)? {
+    var hero: (panel: Panel, label: String, window: UsageWindow)? {
         providers
             .compactMap { panel in panel.tightestWindow.map { (panel, $0.label, $0.window) } }
             .max { Panel.urgency($0.2) < Panel.urgency($1.2) }
@@ -186,123 +190,29 @@ struct PopoverModel {
 // MARK: - Live data
 
 extension PopoverModel {
+    /// Providers are whatever the usage server reports, in its order.
     static func live(
         settings: AppSettings,
-        claude: ClaudeUsageStore,
-        codex: CodexUsageStore,
-        grok: GrokUsageStore,
-        openCode: OpenCodeUsageStore,
-        openRouter: OpenRouterBalanceStore,
-        cursor: CursorUsageStore? = nil,
+        usage: UsageServerStore,
         disk: DiskSpeedMonitor,
         speedTest: NetworkSpeedTest,
         openSettings: @escaping () -> Void
     ) -> PopoverModel {
-        var providers: [Panel] = []
+        let providers: [Panel] = usage.providers.compactMap { provider in
+            guard let known = provider.provider, settings.shows(known) else { return nil }
 
-        if settings.enabledProviders.contains(.claude) {
-            var panel = Panel(source: .provider(.claude), subtitle: claude.plan, fetchedAt: claude.snapshot?.fetchedAt)
-            panel.isLoading = claude.isRefreshing && claude.snapshot == nil
-            if let snapshot = claude.snapshot {
-                panel.metrics = [
-                    snapshot.fiveHour.map { .usage("5h", $0) },
-                    snapshot.weekly.map { .usage("Week", $0) },
-                    .usage("Fable", snapshot.fable),
-                ].compactMap { $0 }
-            } else if claude.message == nil {
-                panel.placeholder = "Checking Claude usage…"
+            var panel = Panel(source: .provider(known), subtitle: provider.plan, fetchedAt: provider.fetchedAt)
+            panel.metrics = provider.windows.map { window in
+                Metric(id: window.id, label: window.compactLabel, kind: .usage(window.usage()))
             }
-            panel.notes = [claude.message].compactMap { $0 }
-            providers.append(panel)
-        }
-
-        if settings.enabledProviders.contains(.codex) {
-            var panel = Panel(source: .provider(.codex), subtitle: codex.plan, fetchedAt: codex.snapshot?.fetchedAt)
-            panel.isLoading = codex.isRefreshing && codex.snapshot == nil
-            if let snapshot = codex.snapshot {
-                panel.metrics = [
-                    snapshot.fiveHour.map { .usage("5h", $0) },
-                    snapshot.weekly.map { .usage("Week", $0) },
-                    snapshot.monthly.map { .usage("Month", $0) },
-                ].compactMap { $0 }
-            } else if codex.message == nil {
-                panel.placeholder = "Checking Codex usage…"
-            } else {
-                // No usage available (e.g. no active subscription): blanks rather than an error, as the classic view does.
-                panel.metrics = [.usage("5h", nil), .usage("Week", nil)]
+            if let balance = provider.balance {
+                panel.metrics.append(.value("Balance", balance.formatted))
             }
-            providers.append(panel)
-        }
-
-        if settings.enabledProviders.contains(.grok) {
-            var panel = Panel(source: .provider(.grok), subtitle: grok.plan, fetchedAt: grok.snapshot?.fetchedAt)
-            panel.isLoading = grok.isRefreshing && grok.snapshot == nil
-            if let snapshot = grok.snapshot {
-                panel.metrics = [
-                    snapshot.superGrok.map { .usage("Week", $0) },
-                    .usage("Grok Bot", snapshot.grokBot),
-                ].compactMap { $0 }
-            } else if grok.message == nil && grok.webMessage == nil {
-                panel.placeholder = "Checking Grok usage…"
+            if panel.metrics.isEmpty {
+                panel.placeholder = provider.error == nil ? "No usage reported" : nil
             }
-            panel.notes = [grok.message, grok.webMessage].compactMap { $0 }
-            if grok.needsWebConnection {
-                panel.action = Action(title: "Connect grok.com", handler: grok.connectGrokCom)
-            }
-            providers.append(panel)
-        }
-
-        if let cursor, settings.enabledProviders.contains(.cursor) {
-            var panel = Panel(source: .provider(.cursor), subtitle: cursor.plan, fetchedAt: cursor.snapshot?.fetchedAt)
-            panel.isLoading = cursor.isRefreshing && cursor.snapshot == nil
-            if let snapshot = cursor.snapshot {
-                panel.metrics = [
-                    snapshot.total.map { .usage("Total", $0) },
-                    snapshot.auto.map { .usage("Auto", $0) },
-                    snapshot.api.map { .usage("API", $0) },
-                    snapshot.formattedOnDemand.map { .value("On demand", $0) },
-                ].compactMap { $0 }
-            } else if cursor.message == nil {
-                panel.placeholder = "Checking Cursor usage…"
-            }
-            panel.notes = [cursor.message].compactMap { $0 }
-            providers.append(panel)
-        }
-
-        if settings.enabledProviders.contains(.openCode) {
-            var panel = Panel(source: .provider(.openCode))
-            if openCode.isConfigured {
-                panel.fetchedAt = openCode.snapshot?.fetchedAt
-                panel.isLoading = openCode.isRefreshing && openCode.snapshot == nil
-                if let snapshot = openCode.snapshot {
-                    panel.metrics = [
-                        snapshot.rolling.map { .usage("5h", $0.usageWindow) },
-                        snapshot.weekly.map { .usage("Week", $0.usageWindow) },
-                        snapshot.monthly.map { .usage("Month", $0.usageWindow) },
-                    ].compactMap { $0 }
-                } else {
-                    panel.placeholder = openCode.isRefreshing ? "Checking OpenCode usage…" : "Waiting for OpenCode"
-                }
-            } else {
-                panel.placeholder = "Needs an OpenCode API key"
-                panel.action = Action(title: "Add key…", handler: openSettings)
-            }
-            panel.notes = [openCode.message].compactMap { $0 }
-            providers.append(panel)
-        }
-
-        if settings.enabledProviders.contains(.openRouter) {
-            var panel = Panel(source: .provider(.openRouter))
-            if openRouter.isConfigured {
-                panel.fetchedAt = openRouter.snapshot?.fetchedAt
-                panel.isLoading = openRouter.isRefreshing && openRouter.snapshot == nil
-                panel.metrics = [.value("Balance", openRouter.snapshot?.formattedBalance)]
-            } else {
-                panel.placeholder = "Needs an OpenRouter management key"
-                panel.action = Action(title: "Add key…", handler: openSettings)
-            }
-            panel.notes = [openRouter.message].compactMap { $0 }
-            providers.append(panel)
+            panel.notes = [provider.error].compactMap { $0 }
+            return panel
         }
 
         var monitors: [Panel] = []
@@ -327,17 +237,22 @@ extension PopoverModel {
             monitors.append(panel)
         }
 
+        let notice: Notice? = if let message = usage.message {
+            Notice(text: usage.snapshot == nil ? message : "\(message) Showing the last usage it sent.", isWarning: true)
+        } else if usage.snapshot == nil {
+            Notice(text: "Connecting to the usage server…", isWarning: false)
+        } else if providers.isEmpty {
+            Notice(text: usage.providers.isEmpty ? "The usage server found no provider logins." : "All providers are turned off in Settings.", isWarning: false)
+        } else {
+            nil
+        }
+
         return PopoverModel(
             providers: providers,
             monitors: monitors,
-            isRefreshing: codex.isRefreshing || grok.isRefreshing || openCode.isRefreshing || openRouter.isRefreshing,
-            refresh: {
-                if settings.enabledProviders.contains(.claude) { claude.refreshNow() }
-                if settings.enabledProviders.contains(.codex) { codex.refreshNow() }
-                if settings.enabledProviders.contains(.grok) { grok.refreshNow() }
-                if settings.enabledProviders.contains(.openCode) { openCode.refreshNow() }
-                if settings.enabledProviders.contains(.openRouter) { openRouter.refreshNow() }
-            },
+            notice: notice,
+            isRefreshing: usage.isRefreshing,
+            refresh: usage.refreshNow,
             openSettings: openSettings
         )
     }
@@ -348,8 +263,8 @@ extension PopoverModel {
 extension PopoverModel {
     /// Plausible numbers for previews and screenshots. Resets are relative to now so pace colours resolve.
     static func sample(now: Date = Date()) -> PopoverModel {
-        func window(_ percent: Double, minutes: Double, resetsIn: TimeInterval) -> CodexUsageWindow {
-            CodexUsageWindow(usedPercent: percent, windowMinutes: minutes, resetsAt: now.addingTimeInterval(resetsIn))
+        func window(_ percent: Double, minutes: Double, resetsIn: TimeInterval) -> UsageWindow {
+            UsageWindow(usedPercent: percent, windowMinutes: minutes, resetsAt: now.addingTimeInterval(resetsIn))
         }
         let hour: TimeInterval = 3600
         let day = 24 * hour
@@ -366,12 +281,6 @@ extension PopoverModel {
             .usage("5h", window(12, minutes: 300, resetsIn: 4 * hour + 12 * 60)),
             .usage("Week", window(78, minutes: 10_080, resetsIn: 1 * day + 6 * hour)),
             .usage("Month", window(33, minutes: 43_200, resetsIn: 12 * day)),
-        ]
-
-        var grok = Panel(source: .provider(.grok), subtitle: "SuperGrok", fetchedAt: now.addingTimeInterval(-3 * 60))
-        grok.metrics = [
-            .usage("Week", window(58, minutes: 10_080, resetsIn: 2 * day + 20 * hour)),
-            .usage("Grok Bot", window(91, minutes: 10_080, resetsIn: 2 * day + 20 * hour)),
         ]
 
         var openCode = Panel(source: .provider(.openCode), fetchedAt: now.addingTimeInterval(-40))
@@ -391,7 +300,7 @@ extension PopoverModel {
         disk.metrics = [.value("Read", "1.2 GB/s"), .value("Write", "118 MB/s")]
 
         return PopoverModel(
-            providers: [claude, codex, grok, openCode, openRouter],
+            providers: [claude, codex, openCode, openRouter],
             monitors: [network, disk],
             isRefreshing: false,
             refresh: {},
@@ -452,7 +361,7 @@ extension UsagePace {
     }
 }
 
-extension CodexUsageWindow {
+extension UsageWindow {
     /// Compact time until reset, e.g. "4h 38m" or "2d 10h".
     var designShortReset: String? {
         guard let resetsAt else { return nil }
@@ -528,7 +437,7 @@ struct DesignIconTile: View {
 
 /// Thin usage bar with a tick at the even-pace position.
 struct DesignBar: View {
-    let window: CodexUsageWindow?
+    let window: UsageWindow?
     var height: CGFloat = 5
     var color: Color? = nil
 

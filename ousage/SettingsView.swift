@@ -77,12 +77,7 @@ private let titleBarHeight: CGFloat = 52
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
     @AppStorage(ListPalette.storageKey) private var palette = ListPalette.brand
-    @ObservedObject var claudeStore: ClaudeUsageStore
-    @ObservedObject var codexStore: CodexUsageStore
-    @ObservedObject var openCodeStore: OpenCodeUsageStore
-    @ObservedObject var openRouterStore: OpenRouterBalanceStore
-    @ObservedObject var grokStore: GrokUsageStore
-    @ObservedObject var cursorStore: CursorUsageStore
+    @ObservedObject var usage: UsageServerStore
     @ObservedObject var speedTest: NetworkSpeedTest
 
     @State private var pane: Pane = {
@@ -113,17 +108,9 @@ struct SettingsView: View {
                         case .general:
                             GeneralPane()
                         case .menuBar:
-                            MenuBarPane(settings: settings)
+                            MenuBarPane(settings: settings, usage: usage)
                         case .providers:
-                            ProvidersPane(
-                                settings: settings,
-                                claudeStore: claudeStore,
-                                codexStore: codexStore,
-                                openCodeStore: openCodeStore,
-                                openRouterStore: openRouterStore,
-                                grokStore: grokStore,
-                                cursorStore: cursorStore
-                            )
+                            ProvidersPane(settings: settings, usage: usage)
                         case .system:
                             SystemPane(settings: settings, speedTest: speedTest)
                         case .about:
@@ -219,8 +206,6 @@ private extension Provider {
         case .codex: Color(red: 0.06, green: 0.64, blue: 0.5)
         case .openCode: Color(white: 0.3)
         case .openRouter: Color(red: 0.39, green: 0.4, blue: 0.95)
-        case .grok: Color(white: 0.2)
-        case .cursor: Color(white: 0.12)
         }
     }
 }
@@ -503,13 +488,18 @@ private struct Keycap: View {
 
 private struct MenuBarPane: View {
     @ObservedObject var settings: AppSettings
+    @ObservedObject var usage: UsageServerStore
     @State private var dragging: MenuBarItem?
+
+    private var visibleItems: [MenuBarItem] {
+        settings.visibleMenuBarItems(providers: usage.availableProviders)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsSection(title: "Shown", glyph: "menubar.rectangle", boxed: false) {
                 FlowLayout(spacing: 6) {
-                    ForEach(settings.visibleMenuBarItems) { item in
+                    ForEach(visibleItems) { item in
                         MenuBarChip(item: item, isSelected: true, showsSource: true) {
                             withAnimation(.snappy) { settings.toggleMenuBarItem(item) }
                         }
@@ -524,7 +514,7 @@ private struct MenuBarPane: View {
                         )
                     }
 
-                    if settings.visibleMenuBarItems.isEmpty {
+                    if visibleItems.isEmpty {
                         Text("Only the ousage icon is shown.")
                             .font(.system(size: 13))
                             .foregroundStyle(.secondary)
@@ -543,6 +533,20 @@ private struct MenuBarPane: View {
                 Text("Drag to reorder, click to remove. Everything stays in the popup either way.")
             }
 
+            if !visibleItems.isEmpty {
+                SettingsSection(title: "Labels", glyph: "character.cursor.ibeam") {
+                    ForEach(visibleItems) { item in
+                        SettingsRow {
+                            sourceLabel(item.source, item: item)
+                        } control: {
+                            MenuBarLabelField(settings: settings, item: item)
+                        }
+                    }
+                } footer: {
+                    Text("Shown before each value, up to \(AppSettings.maxLabelLength) characters. Clear a label to use the default.")
+                }
+            }
+
             SettingsSection(title: "Add", glyph: "plus") {
                 ForEach(availableSources, id: \.self) { source in
                     SettingsRow {
@@ -558,7 +562,7 @@ private struct MenuBarPane: View {
                     }
                 }
             } footer: {
-                Text("Turn providers and system stats on in their panes to list them here.")
+                Text("Providers appear when the usage server finds a login for them. Turn system stats on in System.")
             }
 
             SettingsSection("Style") {
@@ -570,16 +574,71 @@ private struct MenuBarPane: View {
 
     private var availableSources: [MenuBarSource] {
         let sources = Provider.allCases.map(MenuBarSource.provider) + SystemMonitor.allCases.map(MenuBarSource.system)
-        return sources.filter { settings.isEnabled($0) }
+        return sources.filter { settings.isAvailable($0, providers: usage.availableProviders) }
     }
 
+    /// The source's name and logo, followed by the item's name when one is given.
     @ViewBuilder
-    private func sourceLabel(_ source: MenuBarSource) -> some View {
+    private func sourceLabel(_ source: MenuBarSource, item: MenuBarItem? = nil) -> some View {
+        let suffix = item.map { " \($0.title)" } ?? ""
         switch source {
         case .provider(let provider):
-            RowLabel(title: provider.title, asset: provider.icon, color: provider.color)
+            RowLabel(title: provider.title + suffix, asset: provider.icon, color: provider.color)
         case .system(let monitor):
-            RowLabel(title: monitor.title, symbol: monitor.symbol, color: monitor.color)
+            RowLabel(title: monitor.title + suffix, symbol: monitor.symbol, color: monitor.color)
+        }
+    }
+}
+
+/// A small inline field for an item's menu bar label, showing the default as a placeholder.
+private struct MenuBarLabelField: View {
+    @ObservedObject var settings: AppSettings
+    let item: MenuBarItem
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+
+    private var isCustom: Bool { settings.menuBarLabels[item] != nil }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if isCustom {
+                Button {
+                    withAnimation(.snappy) { text = "" }
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Use “\(item.shortLabel ?? "no label")”")
+                .transition(.opacity)
+            }
+
+            TextField("Label", text: $text, prompt: Text(item.shortLabel ?? "None"))
+            .labelsHidden()
+            .textFieldStyle(.plain)
+            .focused($isFocused)
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .multilineTextAlignment(.center)
+            .frame(width: 56)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Tone.chip))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(isFocused ? Color.accentColor.opacity(0.7) : .clear, lineWidth: 1)
+            )
+            .accessibilityLabel("Menu bar label for \(item.title)")
+            .onAppear { text = settings.menuBarLabels[item] ?? "" }
+            .onChange(of: text) { _, newValue in
+                let clamped = String(newValue.filter { !$0.isNewline }.prefix(AppSettings.maxLabelLength))
+                if clamped != newValue {
+                    text = clamped
+                } else {
+                    withAnimation(.snappy) { settings.setLabel(clamped, for: item) }
+                }
+            }
         }
     }
 }
@@ -711,177 +770,90 @@ private struct FlowLayout: Layout {
 
 private struct ProvidersPane: View {
     @ObservedObject var settings: AppSettings
-    @ObservedObject var claudeStore: ClaudeUsageStore
-    @ObservedObject var codexStore: CodexUsageStore
-    @ObservedObject var openCodeStore: OpenCodeUsageStore
-    @ObservedObject var openRouterStore: OpenRouterBalanceStore
-    @ObservedObject var grokStore: GrokUsageStore
-    @ObservedObject var cursorStore: CursorUsageStore
+    @ObservedObject var usage: UsageServerStore
+    @State private var serverURL = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsSection(title: "Subscriptions", glyph: "person.fill") {
-                providerToggle(.claude, detail: signInStatus(plan: claudeStore.plan, provider: .claude))
-                providerToggle(.codex, detail: signInStatus(plan: codexStore.plan, provider: .codex))
-                providerToggle(.grok, detail: signInStatus(plan: grokStore.plan, provider: .grok))
-                // grok.com is only the fallback when the Grok CLI isn't signed in.
-                if settings.isEnabled(.provider(.grok)) && !grokStore.usesGrokCLI {
-                    SettingsRow {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("grok.com")
-                            Text(grokComStatus)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                    } control: {
-                        Button(grokStore.snapshot?.superGrok == nil ? "Connect…" : "Reconnect…", action: grokStore.connectGrokCom)
-                    }
-                }
-                providerToggle(.cursor, detail: signInStatus(plan: cursorStore.plan, provider: .cursor))
-            } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Found from the Claude Code, Codex, Grok and Cursor CLIs (or apps) signed in on this Mac — no keys to paste. Without the Grok CLI (`grok login`), SuperGrok limits come from grok.com instead, and Grok Bot’s sign-in is read through the Keychain, so macOS asks once.")
-                    if settings.isEnabled(.provider(.grok)) {
-                        ForEach([grokStore.message, grokStore.webMessage].compactMap { $0 }, id: \.self) { message in
-                            Text(message).foregroundStyle(.orange)
-                        }
-                    }
-                    if settings.isEnabled(.provider(.cursor)), let message = cursorStore.message {
-                        Text(message).foregroundStyle(.orange)
-                    }
-                }
-            }
-
-            SettingsSection(title: "OpenCode Go", glyph: "key.fill") {
-                providerToggle(.openCode, detail: openCodeStatus)
-                KeyRow(
-                    isConfigured: openCodeStore.isConfigured,
-                    canRemove: openCodeStore.keySource == .keychain,
-                    onSave: openCodeStore.saveAPIKey,
-                    onRemove: openCodeStore.removeAPIKey
-                )
-            } footer: {
-                KeyFooter(
-                    text: "Shows your OpenCode Go usage limits.",
-                    linkTitle: "Manage keys",
-                    linkURL: URL(string: "https://opencode.ai/auth")!,
-                    message: openCodeStore.message
-                )
-            }
-
-            SettingsSection(title: "OpenRouter", glyph: "key.fill") {
-                providerToggle(.openRouter, detail: openRouterStore.isConfigured ? "Key saved" : "No API key")
-                KeyRow(
-                    isConfigured: openRouterStore.isConfigured,
-                    canRemove: openRouterStore.isConfigured,
-                    onSave: openRouterStore.saveAPIKey,
-                    onRemove: openRouterStore.removeAPIKey
-                )
-            } footer: {
-                KeyFooter(
-                    text: "Needs a management key to show your USD credit balance.",
-                    linkTitle: "Create management key",
-                    linkURL: URL(string: "https://openrouter.ai/settings/management-keys")!,
-                    message: openRouterStore.message
-                )
-            }
-        }
-    }
-
-    private func providerToggle(_ provider: Provider, detail: String) -> some View {
-        SettingsRow {
-            RowLabel(title: provider.title, detail: detail, asset: provider.icon, color: provider.color)
-        } control: {
-            SettingsSwitch(isOn: Binding(
-                get: { settings.isEnabled(.provider(provider)) },
-                set: { settings.setEnabled($0, for: .provider(provider)) }
-            ))
-        }
-    }
-
-    private var openCodeStatus: String {
-        switch openCodeStore.keySource {
-        case .authFile: "Key from OpenCode"
-        case .keychain: "Key saved"
-        case nil: "No API key"
-        }
-    }
-
-    private var grokComStatus: String {
-        if grokStore.snapshot?.superGrok != nil { return "SuperGrok limits connected" }
-        return grokStore.needsWebConnection ? "Needs connecting" : "Checking…"
-    }
-
-    private func signInStatus(plan: String?, provider: Provider) -> String {
-        if let plan { return "\(plan) plan" }
-        return ProviderDetection.isSignedIn(provider) ? "Signed in" : "Not signed in"
-    }
-}
-
-/// The key field, or a saved key with Change / Remove.
-private struct KeyRow: View {
-    let isConfigured: Bool
-    let canRemove: Bool
-    let onSave: (String) -> Void
-    let onRemove: () -> Void
-
-    @State private var isEditing = false
-    @State private var key = ""
-
-    var body: some View {
-        SettingsRow("API key") {
-            if isConfigured && !isEditing {
-                HStack(spacing: 12) {
-                    Text("••••••••").foregroundStyle(.secondary)
-                    Button("Change") { isEditing = true }
-                    if canRemove {
-                        Button("Remove", action: onRemove)
-                    }
-                }
-            } else {
-                HStack(spacing: 10) {
-                    SecureField("API key", text: $key, prompt: Text("Paste key"))
+            SettingsSection(title: "Usage server", glyph: "server.rack") {
+                SettingsRow("Address") {
+                    TextField("Address", text: $serverURL, prompt: Text(UsageServerStore.defaultServerURL))
                         .textFieldStyle(.plain)
                         .multilineTextAlignment(.trailing)
                         .foregroundStyle(.secondary)
-                        .onSubmit(save)
-                    if isEditing {
-                        Button("Cancel") {
-                            key = ""
-                            isEditing = false
+                        .onSubmit { usage.setServerURL(serverURL) }
+                }
+                SettingsRow {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Status")
+                        Text(status)
+                            .font(.system(size: 11))
+                            .foregroundStyle(usage.message == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                    }
+                } control: {
+                    if usage.isRefreshing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Refresh now", action: usage.refreshNow)
+                    }
+                }
+            } footer: {
+                Text("The ousage server on forge fetches every provider with the logins on forge. This Mac, the iPhone app and the widget all read it, so they show the same numbers. Reaching it needs Tailscale.")
+            }
+
+            SettingsSection(title: "Providers", glyph: "person.fill") {
+                if usage.providers.isEmpty {
+                    SettingsRow(usage.snapshot == nil ? "Waiting for the usage server" : "No provider logins found on the server") {
+                        EmptyView()
+                    }
+                }
+                ForEach(usage.providers) { provider in
+                    SettingsRow {
+                        providerLabel(provider)
+                    } control: {
+                        HStack(spacing: 10) {
+                            if provider.error != nil {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                    .help(provider.error ?? "")
+                            }
+                            if let known = provider.provider {
+                                SettingsSwitch(isOn: Binding(
+                                    get: { settings.shows(known) },
+                                    set: { settings.setShown($0, for: known) }
+                                ))
+                                .help("Show in the popup and menu bar")
+                            }
                         }
                     }
-                    Button("Save", action: save)
-                        .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("A provider appears when the server finds a login for it: Claude Code, the Codex CLI, an OpenCode Go key, or an OpenRouter key. Turn one off to hide it here, for example a plan you no longer pay for.")
+                    ForEach(usage.providers.filter { $0.error != nil }) { provider in
+                        Text("\(provider.name): \(provider.error ?? "")").foregroundStyle(.orange)
+                    }
                 }
             }
         }
+        .onAppear { serverURL = usage.serverURL }
     }
 
-    private func save() {
-        guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        onSave(key)
-        key = ""
-        isEditing = false
-    }
-}
-
-private struct KeyFooter: View {
-    let text: String
-    let linkTitle: String
-    let linkURL: URL
-    let message: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                Text("\(text) Stored in the Keychain.")
-                Link(linkTitle, destination: linkURL)
-            }
-            if let message {
-                Text(message).foregroundStyle(.orange)
-            }
+    @ViewBuilder
+    private func providerLabel(_ provider: ProviderUsage) -> some View {
+        let detail = [provider.plan.map { "\($0) plan" }, provider.source].compactMap { $0 }.joined(separator: " · ")
+        if let known = provider.provider {
+            RowLabel(title: provider.name, detail: detail, asset: known.icon, color: known.color)
+        } else {
+            RowLabel(title: provider.name, detail: "\(detail) · Needs a newer version of ousage", symbol: "questionmark", color: .gray)
         }
+    }
+
+    private var status: String {
+        if let message = usage.message { return message }
+        guard let snapshot = usage.snapshot else { return "Connecting…" }
+        let contact = usage.lastContact ?? snapshot.generatedAt
+        return "Connected to \(snapshot.host) · \(contact.formatted(.relative(presentation: .named)))"
     }
 }
 
@@ -895,7 +867,7 @@ private struct SystemPane: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsSection(title: "Network", glyph: "network") {
                 monitorToggle(.network)
-                if settings.isEnabled(.system(.network)) {
+                if settings.isEnabled(.network) {
                     SettingsRow("Test every") {
                         ValueMenu(
                             selection: $settings.speedTestInterval,
@@ -946,8 +918,8 @@ private struct SystemPane: View {
             RowLabel(title: monitor.title, detail: monitor.detail, symbol: monitor.symbol, color: monitor.color)
         } control: {
             SettingsSwitch(isOn: Binding(
-                get: { settings.isEnabled(.system(monitor)) },
-                set: { settings.setEnabled($0, for: .system(monitor)) }
+                get: { settings.isEnabled(monitor) },
+                set: { settings.setEnabled($0, for: monitor) }
             ))
         }
     }
