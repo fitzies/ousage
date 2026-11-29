@@ -1,26 +1,12 @@
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FALLBACK_TINT, ProviderIcon, TINT } from '../components/ProviderIcon';
 import { SERVER_NAME, useNow, useUsage } from '../lib/UsageStore';
 import { fonts, palette, paceColor, type Palette } from '../lib/theme';
-import {
-  clampPercent,
-  countdown,
-  formatMoney,
-  headlineName,
-  pace,
-  paceAllowance,
-  paceDelta,
-  relative,
-  rolledOver,
-  tightest,
-  type ProviderUsage,
-  type UsageWindow,
-} from '../lib/usage';
+import { clampPercent, countdown, formatMoney, pace, paceAllowance, relative, rolledOver, type ProviderUsage, type UsageWindow } from '../lib/usage';
 
 
 export default function UsageScreen() {
@@ -30,12 +16,7 @@ export default function UsageScreen() {
   const now = useNow();
   const { snapshot, lastContact, error, refreshing, refresh } = useUsage();
 
-  // A fixed page: it only scrolls once there are more providers than fit, and never bounces.
-  const [viewportHeight, setViewportHeight] = useState(0);
-  const [contentHeight, setContentHeight] = useState(0);
-
   const providers = (snapshot?.providers ?? []).filter((p) => !p.hidden);
-  const headline = tightest(providers, now);
 
   const openProviders = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -44,20 +25,16 @@ export default function UsageScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      {/* Still until you pull down: pulling asks forge to fetch every provider now. */}
       <ScrollView
-        contentContainerStyle={{ paddingTop: insets.top + 22, paddingBottom: insets.bottom + 72 }}
-        scrollEnabled={contentHeight > viewportHeight + 1}
-        bounces={false}
-        overScrollMode="never"
+        contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 72 }}
+        alwaysBounceVertical
         showsVerticalScrollIndicator={false}
-        onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
-        onContentSizeChange={(_, height) => setContentHeight(height)}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.secondary} />}
       >
-        {headline && <Headline provider={headline.provider} window={headline.window} now={now} colors={colors} />}
-
-        {providers.map((provider) => (
+        {providers.map((provider, index) => (
           <Pressable key={provider.id} onLongPress={openProviders} delayLongPress={350}>
-            <ProviderSection provider={provider} now={now} colors={colors} />
+            <ProviderSection provider={provider} now={now} colors={colors} first={index === 0} />
           </Pressable>
         ))}
 
@@ -90,35 +67,10 @@ function footerText(hasSnapshot: boolean, lastContact: number | null, error: str
   return `${SERVER_NAME} · updated ${relative(lastContact, now)}`;
 }
 
-function Headline({ provider, window, now, colors }: { provider: ProviderUsage; window: UsageWindow; now: number; colors: Palette }) {
-  const state = pace(window, now);
-  const delta = paceDelta(window, now);
-  const reset = countdown(window.resetsAt, now);
-  const tint = TINT[provider.id] ?? FALLBACK_TINT;
-
-  return (
-    <View style={styles.headline}>
-      <View style={styles.bigRow}>
-        <Text style={[styles.big, { color: paceColor(state, colors) }]}>{Math.round(clampPercent(window.usedPercent))}</Text>
-        <Text style={[styles.bigUnit, { color: colors.secondary }]}>%</Text>
-      </View>
-      <View style={styles.caption}>
-        <ProviderIcon id={provider.id} color={tint} size={19} />
-        <Text style={[styles.captionText, { color: colors.text }]}>{headlineName(provider, window)}</Text>
-      </View>
-      <Text style={[styles.sub, { color: colors.secondary }]}>
-        {delta && <Text style={state === 'ahead' ? { color: colors.warning, fontFamily: fonts.medium } : null}>{delta}</Text>}
-        {delta && reset ? ' · ' : ''}
-        {reset ? `resets in ${reset}` : ''}
-      </Text>
-    </View>
-  );
-}
-
-function ProviderSection({ provider, now, colors }: { provider: ProviderUsage; now: number; colors: Palette }) {
+function ProviderSection({ provider, now, colors, first }: { provider: ProviderUsage; now: number; colors: Palette; first: boolean }) {
   const tint = TINT[provider.id] ?? FALLBACK_TINT;
   return (
-    <View style={[styles.section, { borderTopColor: colors.hairline }]}>
+    <View style={[styles.section, first ? styles.firstSection : { borderTopColor: colors.hairline }]}>
       <View style={styles.sectionHead}>
         <ProviderIcon id={provider.id} color={tint} size={17} />
         <Text style={[styles.name, { color: colors.text }]}>{provider.name}</Text>
@@ -220,13 +172,7 @@ function Footer({
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   flex: { flex: 1 },
-  headline: { paddingHorizontal: 24, paddingBottom: 24 },
-  bigRow: { flexDirection: 'row', alignItems: 'flex-start' },
-  big: { fontSize: 100, fontFamily: fonts.semibold, letterSpacing: -5, lineHeight: 108 },
-  bigUnit: { fontSize: 38, fontFamily: fonts.medium, marginTop: 18, marginLeft: 4 },
-  caption: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
-  captionText: { fontSize: 21, fontFamily: fonts.semibold },
-  sub: { fontSize: 16, fontFamily: fonts.regular, marginTop: 5 },
+  firstSection: { borderTopWidth: 0 },
   section: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 24, paddingTop: 18, paddingBottom: 4 },
   sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 },
   name: { fontSize: 18, fontFamily: fonts.semibold },

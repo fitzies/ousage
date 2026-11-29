@@ -67,6 +67,12 @@
         "projectId": "c28c17f6-883c-495e-8f41-22e4b5d9594b"
       }
     },
-    "owner": "olif14"
+    "owner": "olif14",
+    "updates": {
+      "url": "https://u.expo.dev/c28c17f6-883c-495e-8f41-22e4b5d9594b"
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    }
   }
 }

@@ -72,16 +72,6 @@ export function pace(window: UsageWindow, now: number): Pace {
   return 'ahead';
 }
 
-/** "6% under pace", "16% over pace" or "on pace". */
-export function paceDelta(window: UsageWindow, now: number): string | null {
-  const expected = paceAllowance(window, now);
-  if (expected === null) return null;
-  const delta = Math.round(clampPercent(window.usedPercent) - expected);
-  if (delta > 2) return `${delta}% over pace`;
-  if (delta < -2) return `${-delta}% under pace`;
-  return 'on pace';
-}
-
 /** "4h 38m", "2d 10h" or "12m". */
 export function countdown(resetsAt: string | null, now: number): string | null {
   if (!resetsAt) return null;
@@ -103,35 +93,6 @@ export function relative(iso: string | number | null, now: number): string | nul
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return `${hours}h ago`;
   return `${Math.floor(hours / 24)}d ago`;
-}
-
-/** Ahead of pace counts double, so a window running hot outranks a fuller one that's on track. */
-function urgency(window: UsageWindow, now: number): number {
-  const used = clampPercent(window.usedPercent);
-  const expected = paceAllowance(window, now);
-  return (expected === null ? 0 : used - expected) * 2 + used;
-}
-
-/** The window closest to its limit across the shown providers, for the headline. */
-export function tightest(providers: ProviderUsage[], now: number): { provider: ProviderUsage; window: UsageWindow } | null {
-  let best: { provider: ProviderUsage; window: UsageWindow; score: number } | null = null;
-  for (const provider of providers) {
-    for (const raw of provider.windows) {
-      const window = rolledOver(raw, now);
-      const score = urgency(window, now);
-      if (!best || score > best.score) best = { provider, window, score };
-    }
-  }
-  return best && { provider: best.provider, window: best.window };
-}
-
-/** "Claude weekly", "Claude 5-hour", "Claude Fable weekly". */
-export function headlineName(provider: ProviderUsage, window: UsageWindow): string {
-  if (window.id === 'weekly') return `${provider.name} weekly`;
-  if (window.id === 'monthly') return `${provider.name} monthly`;
-  if (window.id === 'five_hour') return `${provider.name} 5-hour`;
-  if (window.id.startsWith('weekly_')) return `${provider.name} ${window.shortLabel ?? window.label} weekly`;
-  return `${provider.name} ${window.label.toLowerCase()}`;
 }
 
 export function formatMoney(balance: { amount: number; currency: string }): string {
