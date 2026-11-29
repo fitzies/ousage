@@ -81,8 +81,9 @@ async function poll(provider: Provider<any>, state: State): Promise<void> {
       balance: previous?.balance ?? null,
     };
     const retryAfter = error instanceof ProviderError ? (error.retryAfterMs ?? 0) : 0;
-    state.nextAt = Date.now() + Math.max(provider.intervalMs, retryAfter);
-    log(`${provider.id}: ${message}`);
+    const waitMs = Math.max(provider.intervalMs, retryAfter);
+    state.nextAt = Date.now() + waitMs;
+    log(`${provider.id}: ${message} Trying again in ${Math.round(waitMs / 60_000)} min.`);
   }
 }
 
@@ -142,13 +143,20 @@ function save(): Promise<void> {
   return saving;
 }
 
-/** Shows the last saved values straight after a restart, until the first fetches finish. */
+/**
+ * Shows the last saved values straight after a restart. A provider fetched recently waits out the rest
+ * of its interval, so restarts don't add calls (Claude rate limits them).
+ */
 async function load() {
   try {
     const saved = JSON.parse(await readFile(snapshotFile, "utf8")) as Snapshot;
     for (const usage of saved.providers ?? []) {
       const state = states.get(usage.id);
-      if (state) state.usage = usage;
+      const provider = providers.find((p) => p.id === usage.id);
+      if (!state || !provider) continue;
+      state.usage = usage;
+      const fetchedAt = usage.fetchedAt ? Date.parse(usage.fetchedAt) : NaN;
+      if (Number.isFinite(fetchedAt)) state.nextAt = Math.min(fetchedAt + provider.intervalMs, Date.now() + provider.intervalMs);
     }
   } catch {}
 }
