@@ -6,14 +6,18 @@ import { claude } from "./providers/claude.ts";
 import { codex } from "./providers/codex.ts";
 import { opencode } from "./providers/opencode.ts";
 import { openrouter } from "./providers/openrouter.ts";
-import { NotAvailable, ProviderError, type Provider, type ProviderUsage, type Snapshot, type UsageWindow } from "./types.ts";
+import { NotAvailable, ProviderError, type Preferences, type Provider, type ProviderUsage, type Snapshot, type UsageWindow } from "./types.ts";
 import { envPath, home } from "./util.ts";
 
 const providers: Provider<any>[] = [claude, codex, opencode, openrouter];
 
 const host = envPath("OUSAGE_HOST") ?? "127.0.0.1";
 const port = Number(envPath("OUSAGE_PORT") ?? 8741);
-const snapshotFile = join(envPath("XDG_STATE_HOME") ?? join(home, ".local/state"), "ousage", "snapshot.json");
+const stateDir = join(envPath("XDG_STATE_HOME") ?? join(home, ".local/state"), "ousage");
+const snapshotFile = join(stateDir, "snapshot.json");
+const preferencesFile = join(stateDir, "preferences.json");
+
+let preferences: Preferences = { order: [], hidden: [] };
 
 /** How soon to look again for a login that isn't there yet. */
 const detectIntervalMs = 60_000;
@@ -64,6 +68,7 @@ async function poll(provider: Provider<any>, state: State): Promise<void> {
       error: null,
       windows: reading.windows,
       balance: reading.balance ?? null,
+      hidden: false,
     };
     state.nextAt = Date.now() + provider.intervalMs;
     state.blockedUntil = 0;
@@ -87,6 +92,7 @@ async function poll(provider: Provider<any>, state: State): Promise<void> {
       error: message,
       windows: previous?.windows ?? [],
       balance: previous?.balance ?? null,
+      hidden: false,
     };
     const asked = error instanceof ProviderError ? (error.retryAfterMs ?? 0) : 0;
     state.rateLimitStreak = asked ? state.rateLimitStreak + 1 : 0;
@@ -126,17 +132,62 @@ function rolledOver(window: UsageWindow, now: number): UsageWindow {
   return { ...window, usedPercent: 0, resetsAt: next ? new Date(next).toISOString() : null };
 }
 
+/** Providers in the preferred order; ones the preferences don't mention keep their default place after them. */
+function orderedProviders(): Provider<any>[] {
+  const rank = (p: Provider<any>) => {
+    const index = preferences.order.indexOf(p.id);
+    return index >= 0 ? index : preferences.order.length + providers.indexOf(p);
+  };
+  return [...providers].sort((a, b) => rank(a) - rank(b));
+}
+
 function snapshot(): Snapshot {
   const now = Date.now();
   return {
     version: 1,
     host: hostname(),
     generatedAt: new Date(now).toISOString(),
-    providers: providers.flatMap((p) => {
+    providers: orderedProviders().flatMap((p) => {
       const usage = states.get(p.id)!.usage;
-      return usage ? [{ ...usage, windows: usage.windows.map((w) => rolledOver(w, now)) }] : [];
+      return usage
+        ? [{ ...usage, windows: usage.windows.map((w) => rolledOver(w, now)), hidden: preferences.hidden.includes(p.id) }]
+        : [];
     }),
   };
+}
+
+async function loadPreferences() {
+  try {
+    preferences = parsePreferences(JSON.parse(await readFile(preferencesFile, "utf8"))) ?? preferences;
+  } catch {}
+}
+
+/** Keeps only known provider ids, each once. Null when the body isn't preferences at all. */
+function parsePreferences(body: unknown): Preferences | null {
+  if (typeof body !== "object" || body === null) return null;
+  const known = new Set(providers.map((p) => p.id));
+  const ids = (value: unknown) =>
+    Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === "string" && known.has(id as any)))] : null;
+  const order = ids((body as any).order);
+  const hidden = ids((body as any).hidden);
+  if (!order && !hidden) return null;
+  return { order: order ?? preferences.order, hidden: hidden ?? preferences.hidden };
+}
+
+async function savePreferences() {
+  await mkdir(stateDir, { recursive: true });
+  const temporary = `${preferencesFile}.tmp`;
+  await writeFile(temporary, JSON.stringify(preferences, null, 2), { mode: 0o600 });
+  await rename(temporary, preferencesFile);
+}
+
+async function readBody(request: import("node:http").IncomingMessage): Promise<unknown> {
+  let text = "";
+  for await (const chunk of request) {
+    text += chunk;
+    if (text.length > 10_000) throw new Error("Body too large");
+  }
+  return JSON.parse(text);
 }
 
 let saving: Promise<void> = Promise.resolve();
@@ -211,9 +262,22 @@ const server = createServer(async (request, response) => {
       await refreshAll();
       return send(response, 200, snapshot());
     }
+    if (request.method === "PUT" && path === "/preferences") {
+      const parsed = parsePreferences(await readBody(request).catch(() => null));
+      if (!parsed) return send(response, 400, { error: "Expected { order?: string[], hidden?: string[] }" });
+      preferences = parsed;
+      await savePreferences();
+      log(`preferences: order ${preferences.order.join(", ") || "default"}; hidden ${preferences.hidden.join(", ") || "none"}`);
+      void save();
+      return send(response, 200, snapshot());
+    }
     if (request.method === "GET" && path === "/health") return send(response, 200, { ok: true });
     if (request.method === "OPTIONS") {
-      response.writeHead(204, { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST" });
+      response.writeHead(204, {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, PUT",
+        "Access-Control-Allow-Headers": "Content-Type",
+      });
       return response.end();
     }
     send(response, 404, { error: "Not found" });
@@ -222,6 +286,7 @@ const server = createServer(async (request, response) => {
   }
 });
 
+await loadPreferences();
 await load();
 server.listen(port, host, () => log(`ousage server listening on http://${host}:${port}`));
 tick();

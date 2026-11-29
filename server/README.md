@@ -23,6 +23,7 @@ When a fetch fails, the provider keeps its last values, and `error` says why the
 
 - `GET /usage` returns the snapshot (see `src/types.ts`). Window ids are the same for every provider: `five_hour`, `weekly`, `monthly`, or `weekly_<model>`. Each window has a `label` ("5-hour") and a `shortLabel` ("5h").
 - `POST /refresh` fetches every provider not fetched in the last 30 seconds, then returns the snapshot.
+- `PUT /preferences` with `{ "order": [...], "hidden": [...] }` (provider ids, either key optional) sets the order and hidden providers for every app, then returns the snapshot. Saved in `~/.local/state/ousage/preferences.json`. Providers come back in this order, each with `hidden: true` or `false`.
 - `GET /health`
 
 Windows whose reset time has passed are shown at 0%.

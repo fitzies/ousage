@@ -35,9 +35,18 @@ export type ProviderUsage = {
   error: string | null;
   windows: UsageWindow[];
   balance: Balance | null;
+  /** Turned off in an app's Providers settings. Apps leave hidden providers out of the popup, menu bar and widget. */
+  hidden: boolean;
 };
 
-/** The document served at `GET /usage`. */
+/** How the apps list providers. Set with `PUT /preferences`, shared by every device. */
+export type Preferences = {
+  /** Provider ids, first shown first. Providers not listed follow in the server's default order. */
+  order: string[];
+  hidden: string[];
+};
+
+/** The document served at `GET /usage`. Providers are in the preferred order. */
 export type Snapshot = {
   version: 1;
   host: string;
