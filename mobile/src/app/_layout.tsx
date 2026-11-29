@@ -1,3 +1,4 @@
+import { DMSans_400Regular, DMSans_500Medium, DMSans_600SemiBold, useFonts } from '@expo-google-fonts/dm-sans';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useColorScheme } from 'react-native';
@@ -6,6 +7,8 @@ import { palette } from '../lib/theme';
 
 export default function RootLayout() {
   const colors = palette(useColorScheme());
+  const [fontsLoaded] = useFonts({ DMSans_400Regular, DMSans_500Medium, DMSans_600SemiBold });
+  if (!fontsLoaded) return null;
 
   return (
     <UsageProvider>

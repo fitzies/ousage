@@ -1,6 +1,19 @@
 import type { ColorSchemeName } from 'react-native';
 import type { Pace } from './usage';
 
+/** DM Sans, loaded in the root layout. Custom fonts pick a weight by family, not `fontWeight`. */
+export const fonts = {
+  regular: 'DMSans_400Regular',
+  medium: 'DMSans_500Medium',
+  semibold: 'DMSans_600SemiBold',
+} as const;
+
+/** The same fonts by PostScript name, for SwiftUI views (`@expo/ui`). */
+export const swiftUIFonts = {
+  regular: 'DMSans-Regular',
+  medium: 'DMSans-Medium',
+} as const;
+
 /** iOS system colours, light and dark. */
 export function palette(scheme: ColorSchemeName | null) {
   const dark = scheme === 'dark';

@@ -1,11 +1,12 @@
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FALLBACK_TINT, ProviderIcon, TINT } from '../components/ProviderIcon';
 import { SERVER_NAME, useNow, useUsage } from '../lib/UsageStore';
-import { palette, paceColor, type Palette } from '../lib/theme';
+import { fonts, palette, paceColor, type Palette } from '../lib/theme';
 import {
   clampPercent,
   countdown,
@@ -21,7 +22,6 @@ import {
   type UsageWindow,
 } from '../lib/usage';
 
-const TABULAR = { fontVariant: ['tabular-nums' as const] };
 
 export default function UsageScreen() {
   const colors = palette(useColorScheme());
@@ -29,6 +29,10 @@ export default function UsageScreen() {
   const router = useRouter();
   const now = useNow();
   const { snapshot, lastContact, error, refreshing, refresh } = useUsage();
+
+  // A fixed page: it only scrolls once there are more providers than fit, and never bounces.
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
 
   const providers = (snapshot?.providers ?? []).filter((p) => !p.hidden);
   const headline = tightest(providers, now);
@@ -41,8 +45,13 @@ export default function UsageScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
       <ScrollView
-        contentContainerStyle={{ paddingTop: insets.top + 18, paddingBottom: insets.bottom + 64 }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
+        contentContainerStyle={{ paddingTop: insets.top + 22, paddingBottom: insets.bottom + 72 }}
+        scrollEnabled={contentHeight > viewportHeight + 1}
+        bounces={false}
+        overScrollMode="never"
+        showsVerticalScrollIndicator={false}
+        onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
+        onContentSizeChange={(_, height) => setContentHeight(height)}
       >
         {headline && <Headline provider={headline.provider} window={headline.window} now={now} colors={colors} />}
 
@@ -66,6 +75,8 @@ export default function UsageScreen() {
       <Footer
         text={footerText(snapshot !== null, lastContact, error, now)}
         warning={error !== null}
+        refreshing={refreshing}
+        onRefresh={refresh}
         bottom={insets.bottom}
         colors={colors}
       />
@@ -88,15 +99,15 @@ function Headline({ provider, window, now, colors }: { provider: ProviderUsage; 
   return (
     <View style={styles.headline}>
       <View style={styles.bigRow}>
-        <Text style={[styles.big, TABULAR, { color: paceColor(state, colors) }]}>{Math.round(clampPercent(window.usedPercent))}</Text>
+        <Text style={[styles.big, { color: paceColor(state, colors) }]}>{Math.round(clampPercent(window.usedPercent))}</Text>
         <Text style={[styles.bigUnit, { color: colors.secondary }]}>%</Text>
       </View>
       <View style={styles.caption}>
-        <ProviderIcon id={provider.id} color={tint} size={16} />
+        <ProviderIcon id={provider.id} color={tint} size={19} />
         <Text style={[styles.captionText, { color: colors.text }]}>{headlineName(provider, window)}</Text>
       </View>
-      <Text style={[styles.sub, TABULAR, { color: colors.secondary }]}>
-        {delta && <Text style={state === 'ahead' ? { color: colors.warning, fontWeight: '500' } : null}>{delta}</Text>}
+      <Text style={[styles.sub, { color: colors.secondary }]}>
+        {delta && <Text style={state === 'ahead' ? { color: colors.warning, fontFamily: fonts.medium } : null}>{delta}</Text>}
         {delta && reset ? ' · ' : ''}
         {reset ? `resets in ${reset}` : ''}
       </Text>
@@ -109,7 +120,7 @@ function ProviderSection({ provider, now, colors }: { provider: ProviderUsage; n
   return (
     <View style={[styles.section, { borderTopColor: colors.hairline }]}>
       <View style={styles.sectionHead}>
-        <ProviderIcon id={provider.id} color={tint} />
+        <ProviderIcon id={provider.id} color={tint} size={17} />
         <Text style={[styles.name, { color: colors.text }]}>{provider.name}</Text>
         {provider.plan && <Text style={[styles.plan, { color: colors.secondary }]}>{provider.plan}</Text>}
         <View style={styles.flex} />
@@ -125,7 +136,7 @@ function ProviderSection({ provider, now, colors }: { provider: ProviderUsage; n
       {provider.balance && (
         <View style={[styles.row, styles.line]}>
           <Text style={[styles.label, { color: colors.text }]}>Balance</Text>
-          <Text style={[styles.pct, TABULAR, { color: colors.text }]}>{formatMoney(provider.balance)}</Text>
+          <Text style={[styles.pct, { color: colors.text }]}>{formatMoney(provider.balance)}</Text>
         </View>
       )}
 
@@ -144,12 +155,12 @@ function WindowRow({ window, tint, now, colors }: { window: UsageWindow; tint: s
       <View style={styles.line}>
         <Text style={[styles.label, { color: colors.text }]}>{window.shortLabel ?? window.label}</Text>
         <View style={styles.values}>
-          <Text style={[styles.pct, TABULAR, { color: paceColor(pace(window, now), colors) }]}>{Math.round(used)}%</Text>
-          {target !== null && <Text style={[styles.meta, TABULAR, { color: colors.secondary }]}>/ {Math.round(target)}%</Text>}
+          <Text style={[styles.pct, { color: paceColor(pace(window, now), colors) }]}>{Math.round(used)}%</Text>
+          {target !== null && <Text style={[styles.meta, { color: colors.secondary }]}>/ {Math.round(target)}%</Text>}
           {reset && (
             <>
               <Text style={[styles.meta, { color: colors.tertiary }]}>·</Text>
-              <Text style={[styles.meta, TABULAR, { color: colors.secondary }]}>{reset}</Text>
+              <Text style={[styles.meta, { color: colors.secondary }]}>{reset}</Text>
             </>
           )}
         </View>
@@ -162,18 +173,46 @@ function WindowRow({ window, tint, now, colors }: { window: UsageWindow; tint: s
   );
 }
 
-function Footer({ text, warning, bottom, colors }: { text: string; warning: boolean; bottom: number; colors: Palette }) {
+/** The status line. Tapping it asks forge to fetch every provider now. */
+function Footer({
+  text,
+  warning,
+  refreshing,
+  onRefresh,
+  bottom,
+  colors,
+}: {
+  text: string;
+  warning: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
+  bottom: number;
+  colors: Palette;
+}) {
   const clear = colors.dark ? 'rgba(0,0,0,0)' : 'rgba(255,255,255,0)';
   return (
     <LinearGradient
-      pointerEvents="none"
+      pointerEvents="box-none"
       colors={[clear, colors.background, colors.background]}
       locations={[0, 0.45, 1]}
       style={[styles.footer, { paddingBottom: bottom + 6 }]}
     >
-      <Text style={[styles.footerText, TABULAR, { color: warning ? colors.warning : colors.secondary }]} numberOfLines={2}>
-        {text}
-      </Text>
+      <Pressable
+        onPress={onRefresh}
+        disabled={refreshing}
+        hitSlop={12}
+        accessibilityRole="button"
+        accessibilityLabel={`${text}. Refresh`}
+        style={styles.footerButton}
+      >
+        {refreshing ? (
+          <ActivityIndicator size="small" color={colors.secondary} />
+        ) : (
+          <Text style={[styles.footerText, { color: warning ? colors.warning : colors.secondary }]} numberOfLines={2}>
+            {text}
+          </Text>
+        )}
+      </Pressable>
     </LinearGradient>
   );
 }
@@ -181,30 +220,31 @@ function Footer({ text, warning, bottom, colors }: { text: string; warning: bool
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   flex: { flex: 1 },
-  headline: { paddingHorizontal: 22, paddingBottom: 20 },
+  headline: { paddingHorizontal: 24, paddingBottom: 24 },
   bigRow: { flexDirection: 'row', alignItems: 'flex-start' },
-  big: { fontSize: 88, fontWeight: '600', letterSpacing: -4, lineHeight: 92 },
-  bigUnit: { fontSize: 34, fontWeight: '500', marginTop: 14, marginLeft: 3 },
-  caption: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 6 },
-  captionText: { fontSize: 17, fontWeight: '600' },
-  sub: { fontSize: 14, marginTop: 4 },
-  section: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 22, paddingTop: 14, paddingBottom: 4 },
-  sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 10 },
-  name: { fontSize: 15, fontWeight: '600' },
-  plan: { fontSize: 13 },
-  stale: { fontSize: 12 },
-  row: { paddingBottom: 14 },
+  big: { fontSize: 100, fontFamily: fonts.semibold, letterSpacing: -5, lineHeight: 108 },
+  bigUnit: { fontSize: 38, fontFamily: fonts.medium, marginTop: 18, marginLeft: 4 },
+  caption: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  captionText: { fontSize: 21, fontFamily: fonts.semibold },
+  sub: { fontSize: 16, fontFamily: fonts.regular, marginTop: 5 },
+  section: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 24, paddingTop: 18, paddingBottom: 4 },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 },
+  name: { fontSize: 18, fontFamily: fonts.semibold },
+  plan: { fontSize: 15, fontFamily: fonts.regular },
+  stale: { fontSize: 13, fontFamily: fonts.regular },
+  row: { paddingBottom: 18 },
   line: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
-  label: { fontSize: 15 },
-  values: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
-  pct: { fontSize: 15, fontWeight: '600' },
-  meta: { fontSize: 13 },
-  track: { height: 4, borderRadius: 2, marginTop: 7 },
-  fill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 2 },
-  tick: { position: 'absolute', top: -3, width: 2, height: 10, borderRadius: 1, marginLeft: -1 },
-  note: { fontSize: 13, paddingBottom: 12 },
-  empty: { paddingHorizontal: 22, paddingTop: 40 },
-  emptyText: { fontSize: 15, lineHeight: 21 },
-  footer: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 28, paddingHorizontal: 24, alignItems: 'center' },
-  footerText: { fontSize: 12, textAlign: 'center' },
+  label: { fontSize: 17, fontFamily: fonts.regular },
+  values: { flexDirection: 'row', alignItems: 'baseline', gap: 7 },
+  pct: { fontSize: 17, fontFamily: fonts.semibold },
+  meta: { fontSize: 15, fontFamily: fonts.regular },
+  track: { height: 7, borderRadius: 3.5, marginTop: 9 },
+  fill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3.5 },
+  tick: { position: 'absolute', top: -3, width: 2.5, height: 13, borderRadius: 1.25, marginLeft: -1.25 },
+  note: { fontSize: 14, fontFamily: fonts.regular, paddingBottom: 14 },
+  empty: { paddingHorizontal: 24, paddingTop: 40 },
+  emptyText: { fontSize: 17, fontFamily: fonts.regular, lineHeight: 23 },
+  footer: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 30, paddingHorizontal: 24, alignItems: 'center' },
+  footerButton: { minHeight: 22, justifyContent: 'center' },
+  footerText: { fontSize: 13, fontFamily: fonts.regular, textAlign: 'center' },
 });
