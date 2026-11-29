@@ -29,6 +29,10 @@ nonisolated struct ProviderUsage: Decodable, Sendable, Identifiable {
     let error: String?
     let windows: [ProviderWindow]
     let balance: ProviderBalance?
+    /// Turned off in the Providers settings of this app or the iPhone app. Older servers don't send it.
+    let hidden: Bool?
+
+    var isHidden: Bool { hidden == true }
 
     /// Nil for providers this version of the app doesn't know yet.
     var provider: Provider? { Provider(serverID: id) }
@@ -104,8 +108,8 @@ final class UsageServerStore: ObservableObject {
 
     var providers: [ProviderUsage] { snapshot?.providers ?? [] }
 
-    /// Providers the server reports that this app can show.
-    var availableProviders: Set<Provider> { Set(providers.compactMap(\.provider)) }
+    /// Providers the server reports as shown that this app can draw.
+    var availableProviders: Set<Provider> { Set(providers.filter { !$0.isHidden }.compactMap(\.provider)) }
 
     func usage(for provider: Provider) -> ProviderUsage? {
         providers.first { $0.provider == provider }
@@ -135,6 +139,48 @@ final class UsageServerStore: ObservableObject {
             Task { [weak self] in await self?.load(refresh: false) }
             return
         }
+    }
+
+    /// Shows or hides a provider everywhere: saved on the usage server, which the iPhone app and widgets read too.
+    func setShown(_ shown: Bool, for providerID: String) {
+        guard let snapshot else { return }
+        var hidden = Set(snapshot.providers.filter(\.isHidden).map(\.id))
+        if shown { hidden.remove(providerID) } else { hidden.insert(providerID) }
+        let body = ["order": snapshot.providers.map(\.id), "hidden": hidden.sorted()]
+        Task { [weak self] in await self?.savePreferences(body) }
+    }
+
+    private func savePreferences(_ body: [String: [String]]) async {
+        guard let base = URL(string: serverURL), base.scheme != nil, base.host != nil else { return }
+        var request = URLRequest(url: base.appendingPathComponent("preferences"))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 10
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(body)
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let status = (response as? HTTPURLResponse)?.statusCode else { throw UsageServerError.invalidResponse }
+            guard (200..<300).contains(status) else { throw UsageServerError.http(status) }
+            try accept(data)
+        } catch {
+            message = "Couldn’t save: \(describe(error, host: base.host ?? serverURL))"
+        }
+    }
+
+    /// Takes a snapshot the server sent: shows it and caches it.
+    private func accept(_ data: Data) throws {
+        let decoded: UsageSnapshot
+        do {
+            decoded = try UsageSnapshotDecoder.decode(data)
+        } catch {
+            throw UsageServerError.invalidResponse
+        }
+        snapshot = decoded
+        lastContact = Date()
+        message = nil
+        try? FileManager.default.createDirectory(at: Self.cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: Self.cacheURL, options: .atomic)
     }
 
     func setServerURL(_ url: String) {
@@ -167,19 +213,7 @@ final class UsageServerStore: ObservableObject {
                 throw UsageServerError.invalidResponse
             }
             guard (200..<300).contains(status) else { throw UsageServerError.http(status) }
-
-            let decoded: UsageSnapshot
-            do {
-                decoded = try UsageSnapshotDecoder.decode(data)
-            } catch {
-                throw UsageServerError.invalidResponse
-            }
-
-            snapshot = decoded
-            lastContact = Date()
-            message = nil
-            try? FileManager.default.createDirectory(at: Self.cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: Self.cacheURL, options: .atomic)
+            try accept(data)
         } catch {
             message = describe(error, host: base.host ?? serverURL)
         }

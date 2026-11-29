@@ -817,10 +817,10 @@ private struct ProvidersPane: View {
                                     .foregroundStyle(.orange)
                                     .help(provider.error ?? "")
                             }
-                            if let known = provider.provider {
+                            if provider.provider != nil {
                                 SettingsSwitch(isOn: Binding(
-                                    get: { settings.shows(known) },
-                                    set: { settings.setShown($0, for: known) }
+                                    get: { !provider.isHidden },
+                                    set: { usage.setShown($0, for: provider.id) }
                                 ))
                                 .help("Show in the popup and menu bar")
                             }
@@ -829,7 +829,7 @@ private struct ProvidersPane: View {
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("A provider appears when the server finds a login for it: Claude Code, the Codex CLI, an OpenCode Go key, or an OpenRouter key. Turn one off to hide it here, for example a plan you no longer pay for.")
+                    Text("A provider appears when the server finds a login for it: Claude Code, the Codex CLI, an OpenCode Go key, or an OpenRouter key. Turn one off to hide it here and on your iPhone, for example a plan you no longer pay for.")
                     ForEach(usage.providers.filter { $0.error != nil }) { provider in
                         Text("\(provider.name): \(provider.error ?? "")").foregroundStyle(.orange)
                     }
