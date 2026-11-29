@@ -199,7 +199,7 @@ extension PopoverModel {
         openSettings: @escaping () -> Void
     ) -> PopoverModel {
         let providers: [Panel] = usage.providers.compactMap { provider in
-            guard let known = provider.provider, settings.shows(known) else { return nil }
+            guard let known = provider.provider, !provider.isHidden else { return nil }
 
             var panel = Panel(source: .provider(known), subtitle: provider.plan, fetchedAt: provider.fetchedAt)
             panel.metrics = provider.windows.map { window in
