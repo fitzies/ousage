@@ -8,7 +8,8 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.ojf.ousage.ios"
+      "bundleIdentifier": "com.ojf.ousage.ios",
+      "appleTeamId": "36D6XL42WL"
     },
     "android": {
       "adaptiveIcon": {
@@ -24,7 +25,13 @@
     },
     "plugins": [
       "expo-router",
-      "expo-font"
+      "expo-font",
+      [
+        "./plugins/withUsageWidgets",
+        {
+          "groupIdentifier": "group.com.ojf.ousage.ios"
+        }
+      ]
     ],
     "scheme": "ousage",
     "experiments": {

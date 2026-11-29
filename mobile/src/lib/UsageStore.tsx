@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import type { Snapshot } from './usage';
+import { shareWithWidgets } from './widgets';
 
 /** The ousage server on forge. Reached over Tailscale for now. */
 export const SERVER_URL = process.env.EXPO_PUBLIC_USAGE_SERVER ?? 'https://forge.tail927e86.ts.net:8740';
@@ -62,11 +63,13 @@ export function UsageProvider({ children }: { children: ReactNode }) {
   const [refreshing, setRefreshing] = useState(false);
   const loading = useRef(false);
 
-  const accept = useCallback((next: Snapshot) => {
+  /** `redrawWidgets` skips the widgets' once-a-minute limit, for changes the user just made. */
+  const accept = useCallback((next: Snapshot, redrawWidgets = false) => {
     setSnapshot(next);
     setLastContact(Date.now());
     setError(null);
     AsyncStorage.setItem(CACHE_KEY, JSON.stringify(next)).catch(() => {});
+    shareWithWidgets(next, redrawWidgets);
   }, []);
 
   const load = useCallback(async () => {
@@ -85,7 +88,7 @@ export function UsageProvider({ children }: { children: ReactNode }) {
     setRefreshing(true);
     try {
       // forge waits for the providers, which can take up to 20 seconds.
-      accept(await request('/refresh', { method: 'POST' }, 30_000));
+      accept(await request('/refresh', { method: 'POST' }, 30_000), true);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -105,7 +108,7 @@ export function UsageProvider({ children }: { children: ReactNode }) {
         return { ...current, providers };
       });
       request('/preferences', { method: 'PUT', body: JSON.stringify({ order, hidden }) })
-        .then(accept)
+        .then((next) => accept(next, true))
         .catch((e) => setError(`Couldn't save to ${SERVER_NAME}: ${(e as Error).message}`));
     },
     [accept],
