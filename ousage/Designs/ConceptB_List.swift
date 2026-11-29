@@ -25,10 +25,14 @@ struct ListDesign: View {
                 ListSection(panel: panel, palette: palette)
             }
 
-            if model.isEmpty {
-                Text("Nothing to show. Turn on providers in Settings.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
+            if let notice = model.notice {
+                if !model.panels.isEmpty {
+                    Divider().padding(.horizontal, 12)
+                }
+                Text(notice.text)
+                    .font(.system(size: 11))
+                    .foregroundStyle(notice.isWarning ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
             }
@@ -134,7 +138,7 @@ private struct ListSection: View {
 
 private struct ListUsageRow: View {
     let label: String
-    let window: CodexUsageWindow?
+    let window: UsageWindow?
     let palette: ListPalette
     let tint: Color
 

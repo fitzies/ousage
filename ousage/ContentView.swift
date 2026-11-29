@@ -10,12 +10,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var settings: AppSettings
-    @ObservedObject var store: ClaudeUsageStore
-    @ObservedObject var codexStore: CodexUsageStore
-    @ObservedObject var openCodeStore: OpenCodeUsageStore
-    @ObservedObject var openRouterStore: OpenRouterBalanceStore
-    @ObservedObject var grokStore: GrokUsageStore
-    @ObservedObject var cursorStore: CursorUsageStore
+    @ObservedObject var usage: UsageServerStore
     @ObservedObject var diskMonitor: DiskSpeedMonitor
     @ObservedObject var speedTest: NetworkSpeedTest
     let openSettings: () -> Void
@@ -34,12 +29,7 @@ struct ContentView: View {
     private var designModel: PopoverModel {
         .live(
             settings: settings,
-            claude: store,
-            codex: codexStore,
-            grok: grokStore,
-            openCode: openCodeStore,
-            openRouter: openRouterStore,
-            cursor: cursorStore,
+            usage: usage,
             disk: diskMonitor,
             speedTest: speedTest,
             openSettings: openSettings
@@ -47,24 +37,11 @@ struct ContentView: View {
     }
 
     private var classicBody: some View {
-        VStack(spacing: 16) {
-            if settings.enabledProviders.contains(.claude) {
-                ClaudeUsageSection(store: store)
-            }
-            if settings.enabledProviders.contains(.codex) {
-                CodexUsageSection(store: codexStore)
-            }
-            if settings.enabledProviders.contains(.grok) {
-                GrokUsageSection(store: grokStore)
-            }
-            if settings.enabledProviders.contains(.cursor) {
-                CursorUsageSection(store: cursorStore)
-            }
-            if settings.enabledProviders.contains(.openCode) {
-                OpenCodeUsageSection(store: openCodeStore)
-            }
-            if settings.enabledProviders.contains(.openRouter) {
-                OpenRouterBalanceSection(store: openRouterStore)
+        let model = designModel
+
+        return VStack(spacing: 16) {
+            ForEach(model.providers) { panel in
+                ClassicProviderSection(panel: panel)
             }
             if settings.enabledMonitors.contains(.network) {
                 NetworkSection(speedTest: speedTest)
@@ -72,19 +49,25 @@ struct ContentView: View {
             if settings.enabledMonitors.contains(.disk) {
                 DiskSection(sample: diskMonitor.disk)
             }
-            if settings.enabledProviders.isEmpty && settings.enabledMonitors.isEmpty {
-                PlaceholderText("Nothing to show. Turn on providers in Settings.")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 2)
+            if let notice = model.notice {
+                Group {
+                    if notice.isWarning {
+                        WarningText(notice.text)
+                    } else {
+                        PlaceholderText(notice.text)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
             }
         }
         .padding(14)
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 10) {
-                Button(action: refresh) {
+                Button(action: model.refresh) {
                     Image(systemName: "arrow.clockwise")
                 }
-                .disabled(codexStore.isRefreshing || grokStore.isRefreshing || cursorStore.isRefreshing || openCodeStore.isRefreshing || openRouterStore.isRefreshing)
+                .disabled(model.isRefreshing)
                 .help("Refresh usage")
                 .accessibilityLabel("Refresh usage")
 
@@ -106,269 +89,52 @@ struct ContentView: View {
         }
         .environment(\.showSettings, openSettings)
         .frame(width: 340)
-
-    }
-
-    private func refresh() {
-        if settings.enabledProviders.contains(.claude) { store.refreshNow() }
-        if settings.enabledProviders.contains(.codex) { codexStore.refreshNow() }
-        if settings.enabledProviders.contains(.grok) { grokStore.refreshNow() }
-        if settings.enabledProviders.contains(.cursor) { cursorStore.refreshNow() }
-        if settings.enabledProviders.contains(.openCode) { openCodeStore.refreshNow() }
-        if settings.enabledProviders.contains(.openRouter) { openRouterStore.refreshNow() }
     }
 }
 
 // MARK: - Sections
 
-private struct ClaudeUsageSection: View {
-    @ObservedObject var store: ClaudeUsageStore
+private struct ClassicProviderSection: View {
+    let panel: PopoverModel.Panel
 
     var body: some View {
         ProviderSection(
-            title: "Claude",
-            icon: "ClaudeIcon",
-            fetchedAt: store.snapshot?.fetchedAt,
-            isLoading: false
+            title: panel.title,
+            icon: panel.asset ?? "",
+            fetchedAt: panel.fetchedAt,
+            isLoading: panel.isLoading
         ) {
-            if let snapshot = store.snapshot {
-                MetricRow(metrics: [
-                    snapshot.fiveHour.map { ("5h", $0) },
-                    snapshot.weekly.map { ("Week", $0) },
-                ])
-
-                if let fable = snapshot.fable {
-                    UsageTile(label: "Fable", window: fable)
-                } else {
-                    UnavailableUsageTile(label: "Fable")
-                }
-            } else if store.message == nil {
-                PlaceholderText("Checking Claude usage…")
-            }
-
-            WarningText(store.message)
-        }
-    }
-}
-
-private struct CodexUsageSection: View {
-    @ObservedObject var store: CodexUsageStore
-
-    var body: some View {
-        ProviderSection(
-            title: "Codex",
-            icon: "CodexIcon",
-            fetchedAt: store.snapshot?.fetchedAt,
-            isLoading: store.isRefreshing && store.snapshot == nil
-        ) {
-            if let snapshot = store.snapshot {
-                MetricRow(metrics: [
-                    snapshot.fiveHour.map { ("5h", $0) },
-                    snapshot.weekly.map { ("Week", $0) },
-                    snapshot.monthly.map { ("Month", $0) },
-                ])
-            } else if store.message == nil {
-                PlaceholderText("Checking Codex usage…")
-            } else {
-                // No usage available (e.g. no active subscription) — show blanks instead of an error.
+            let windows = panel.metrics.filter(\.isUsage)
+            if !windows.isEmpty {
                 HStack(spacing: 8) {
-                    UnavailableUsageTile(label: "5h")
-                    UnavailableUsageTile(label: "Week")
-                }
-            }
-        }
-    }
-}
-
-private struct CursorUsageSection: View {
-    @ObservedObject var store: CursorUsageStore
-
-    var body: some View {
-        ProviderSection(
-            title: "Cursor",
-            icon: "CursorIcon",
-            fetchedAt: store.snapshot?.fetchedAt,
-            isLoading: store.isRefreshing && store.snapshot == nil
-        ) {
-            if let snapshot = store.snapshot {
-                MetricRow(metrics: [
-                    snapshot.total.map { ("Total", $0) },
-                    snapshot.auto.map { ("Auto", $0) },
-                    snapshot.api.map { ("API", $0) },
-                ])
-
-                if let onDemand = snapshot.formattedOnDemand {
-                    PlaceholderText("On-demand \(onDemand)")
-                }
-            } else if store.message == nil {
-                PlaceholderText("Checking Cursor usage…")
-            }
-
-            WarningText(store.message)
-        }
-    }
-}
-
-private struct GrokUsageSection: View {
-    @ObservedObject var store: GrokUsageStore
-
-    var body: some View {
-        ProviderSection(
-            title: "Grok",
-            icon: "GrokIcon",
-            fetchedAt: store.snapshot?.fetchedAt,
-            isLoading: store.isRefreshing && store.snapshot == nil
-        ) {
-            if let snapshot = store.snapshot {
-                HStack(spacing: 8) {
-                    if let superGrok = snapshot.superGrok {
-                        UsageTile(label: "Week", window: superGrok)
-                    }
-
-                    if let grokBot = snapshot.grokBot {
-                        UsageTile(label: "Grok Bot", window: grokBot)
-                    } else {
-                        UnavailableUsageTile(label: "Grok Bot")
-                    }
-                }
-            } else if store.message == nil && store.webMessage == nil {
-                PlaceholderText("Checking Grok usage…")
-            }
-
-            WarningText(store.message)
-            if let webMessage = store.webMessage {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    WarningText(webMessage)
-                    if store.needsWebConnection {
-                        Button("Connect grok.com", action: store.connectGrokCom)
-                            .buttonStyle(.link)
-                            .font(.caption)
+                    ForEach(windows) { metric in
+                        if let window = metric.window {
+                            UsageTile(label: metric.label, window: window)
+                        } else {
+                            UnavailableUsageTile(label: metric.label)
+                        }
                     }
                 }
             }
-        }
-    }
-}
 
-private struct OpenCodeUsageSection: View {
-    @ObservedObject var store: OpenCodeUsageStore
-    @State private var apiKey = ""
-    @State private var isEditingKey = false
-
-    var body: some View {
-        ProviderSection(
-            title: "OpenCode Go",
-            icon: "OpenCodeIcon",
-            fetchedAt: showsUsage ? store.snapshot?.fetchedAt : nil,
-            isLoading: store.isRefreshing && store.snapshot == nil && !isEditingKey,
-            onChangeKey: { isEditingKey = true }
-        ) {
-            if showsUsage {
-                if let snapshot = store.snapshot {
-                    MetricRow(metrics: [
-                        snapshot.rolling.map { ("5h", $0.usageWindow) },
-                        snapshot.weekly.map { ("Week", $0.usageWindow) },
-                        snapshot.monthly.map { ("Month", $0.usageWindow) },
-                    ])
-                } else {
-                    PlaceholderText(store.isRefreshing ? "Checking OpenCode usage…" : "Waiting for OpenCode")
-                }
-            } else {
-                APIKeyForm(
-                    prompt: "Enter an OpenCode API key to show your OpenCode Go usage limits.",
-                    placeholder: "OpenCode API key",
-                    linkTitle: "Manage keys",
-                    linkURL: URL(string: "https://opencode.ai/auth")!,
-                    apiKey: $apiKey,
-                    isBusy: store.isRefreshing,
-                    secondaryAction: secondaryAction,
-                    onSave: saveKey
-                )
-            }
-
-            WarningText(store.message)
-        }
-    }
-
-    private var showsUsage: Bool {
-        store.isConfigured && !isEditingKey
-    }
-
-    private var secondaryAction: (title: String, action: () -> Void)? {
-        switch store.keySource {
-        case .keychain:
-            return ("Remove", {
-                store.removeAPIKey()
-                apiKey = ""
-                isEditingKey = false
-            })
-        case .authFile:
-            return ("Cancel", {
-                apiKey = ""
-                isEditingKey = false
-            })
-        case nil:
-            return nil
-        }
-    }
-
-    private func saveKey() {
-        store.saveAPIKey(apiKey)
-        apiKey = ""
-        isEditingKey = false
-    }
-}
-
-private struct OpenRouterBalanceSection: View {
-    @ObservedObject var store: OpenRouterBalanceStore
-    @State private var apiKey = ""
-    @State private var isEditingKey = false
-
-    var body: some View {
-        ProviderSection(
-            title: "OpenRouter",
-            icon: "OpenRouterIcon",
-            fetchedAt: showsBalance ? store.snapshot?.fetchedAt : nil,
-            isLoading: store.isRefreshing && store.snapshot == nil && !isEditingKey,
-            onChangeKey: { isEditingKey = true }
-        ) {
-            if showsBalance {
-                MetricTile(label: "Balance") {
-                    Text(store.snapshot?.formattedBalance ?? "—")
+            ForEach(panel.metrics.filter { !$0.isUsage }) { metric in
+                MetricTile(label: metric.label) {
+                    Text(metric.text ?? "—")
                         .font(.system(.title2, design: .rounded).weight(.semibold))
                         .monospacedDigit()
                 } footer: {
                     EmptyView()
                 }
-            } else {
-                APIKeyForm(
-                    prompt: "Enter an OpenRouter management API key to show your USD credit balance.",
-                    placeholder: "OpenRouter management API key",
-                    linkTitle: "Create management key",
-                    linkURL: URL(string: "https://openrouter.ai/settings/management-keys")!,
-                    apiKey: $apiKey,
-                    isBusy: store.isRefreshing,
-                    secondaryAction: store.isConfigured ? ("Remove", {
-                        store.removeAPIKey()
-                        apiKey = ""
-                        isEditingKey = false
-                    }) : nil,
-                    onSave: saveKey
-                )
             }
 
-            WarningText(store.message)
+            if let placeholder = panel.placeholder {
+                PlaceholderText(placeholder)
+            }
+
+            ForEach(panel.notes, id: \.self) { note in
+                WarningText(note)
+            }
         }
-    }
-
-    private var showsBalance: Bool {
-        store.isConfigured && !isEditingKey
-    }
-
-    private func saveKey() {
-        store.saveAPIKey(apiKey)
-        apiKey = ""
-        isEditingKey = false
     }
 }
 
@@ -442,7 +208,6 @@ private struct ProviderSection<Content: View>: View {
     let icon: String
     let fetchedAt: Date?
     let isLoading: Bool
-    var onChangeKey: (() -> Void)? = nil
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -469,10 +234,6 @@ private struct ProviderSection<Content: View>: View {
         }
         .contentShape(Rectangle())
         .contextMenu {
-            if let onChangeKey {
-                Button("Change \(title) API Key…", action: onChangeKey)
-                Divider()
-            }
             AppMenuItems()
         }
     }
@@ -517,18 +278,6 @@ struct SectionIcon: View {
     }
 }
 
-private struct MetricRow: View {
-    let metrics: [(String, CodexUsageWindow)?]
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ForEach(Array(metrics.compactMap { $0 }.enumerated()), id: \.offset) { _, metric in
-                UsageTile(label: metric.0, window: metric.1)
-            }
-        }
-    }
-}
-
 struct MetricTile<Value: View, Footer: View>: View {
     let label: String
     @ViewBuilder let value: Value
@@ -557,7 +306,7 @@ struct MetricTile<Value: View, Footer: View>: View {
 
 private struct UsageTile: View {
     let label: String
-    let window: CodexUsageWindow
+    let window: UsageWindow
 
     var body: some View {
         MetricTile(label: label) {
@@ -627,7 +376,7 @@ private struct UnavailableUsageTile: View {
 
 /// Usage fill with a tick marking where an even pace would be right now.
 private struct UsageBar: View {
-    let window: CodexUsageWindow
+    let window: UsageWindow
 
     var body: some View {
         GeometryReader { proxy in
@@ -650,46 +399,6 @@ private struct UsageBar: View {
             }
         }
         .frame(height: 4)
-    }
-}
-
-struct APIKeyForm: View {
-    let prompt: String
-    let placeholder: String
-    let linkTitle: String
-    let linkURL: URL
-    @Binding var apiKey: String
-    let isBusy: Bool
-    let secondaryAction: (title: String, action: () -> Void)?
-    let onSave: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(prompt)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            SecureField(placeholder, text: $apiKey)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(onSave)
-
-            HStack {
-                Link(linkTitle, destination: linkURL)
-                    .font(.caption)
-
-                Spacer()
-
-                if let secondaryAction {
-                    Button(secondaryAction.title, action: secondaryAction.action)
-                        .buttonStyle(.link)
-                        .font(.caption)
-                }
-
-                Button("Save", action: onSave)
-                    .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isBusy)
-            }
-        }
     }
 }
 
@@ -724,7 +433,7 @@ struct WarningText: View {
     }
 }
 
-private extension CodexUsageWindow {
+private extension UsageWindow {
     /// Compact time until reset, e.g. "4h 38m" or "2d 10h".
     var shortReset: String? {
         guard let resetsAt else { return nil }

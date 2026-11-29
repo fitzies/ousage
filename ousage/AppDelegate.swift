@@ -11,15 +11,11 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let store = ClaudeUsageStore()
-    private let codexStore = CodexUsageStore()
-    private let openCodeStore = OpenCodeUsageStore()
-    private let openRouterStore = OpenRouterBalanceStore()
-    private let grokStore = GrokUsageStore()
-    private let cursorStore = CursorUsageStore()
+    /// All provider usage comes from the usage server on forge.
+    private let usage = UsageServerStore()
     private let diskMonitor = DiskSpeedMonitor()
     private let speedTest = NetworkSpeedTest()
-    private lazy var settings = AppSettings(detected: detectedProviders())
+    private let settings = AppSettings()
     private let popover = NSPopover()
     private var settingsWindow: NSWindow?
     private var statusItem: NSStatusItem?
@@ -42,27 +38,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         registerHotKey()
         observeUsage()
         registerLaunchAtLogin()
+        usage.start()
         applySettings()
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "ousageSettings") { showSettings() }
         #endif
     }
 
-    /// Signed-in CLIs and saved keys decide which providers start enabled.
-    private func detectedProviders() -> Set<Provider> {
-        var detected = Set(Provider.allCases.filter(ProviderDetection.isSignedIn))
-        if openCodeStore.isConfigured { detected.insert(.openCode) }
-        if openRouterStore.isConfigured { detected.insert(.openRouter) }
-        return detected
-    }
-
-    /// Polls only what's enabled, and samples speeds only while something shows them.
+    /// Samples speeds only while something shows them.
     private func applySettings() {
-        if settings.enabledProviders.contains(.claude) { store.start() }
-        if settings.enabledProviders.contains(.grok) { grokStore.start() }
-        if settings.enabledProviders.contains(.cursor) { cursorStore.start() }
-        // Codex spawns its CLI to poll, so only keep polling while it's in the menu bar.
-        if settings.visibleMenuBarItems.contains(where: { $0.source == .provider(.codex) }) { codexStore.start() }
         speedTest.setInterval(
             settings.enabledMonitors.contains(.network) ? settings.speedTestInterval.seconds : nil
         )
@@ -72,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Disk speed is sampled only while the menu bar or open popup shows it.
     private func updateDiskSampling() {
-        let inMenuBar = settings.visibleMenuBarItems.contains { $0.source == .system(.disk) }
+        let inMenuBar = visibleMenuBarItems.contains { $0.source == .system(.disk) }
         diskMonitor.setActive(disk: inMenuBar || (popover.isShown && settings.enabledMonitors.contains(.disk)))
     }
 
@@ -83,12 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentViewController = NSHostingController(
             rootView: ContentView(
                 settings: settings,
-                store: store,
-                codexStore: codexStore,
-                openCodeStore: openCodeStore,
-                openRouterStore: openRouterStore,
-                grokStore: grokStore,
-                cursorStore: cursorStore,
+                usage: usage,
                 diskMonitor: diskMonitor,
                 speedTest: speedTest,
                 openSettings: { [weak self] in self?.showSettings() }
@@ -125,12 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func observeUsage() {
         Publishers.MergeMany(
-            store.$snapshot.map { _ in () }.eraseToAnyPublisher(),
-            codexStore.$snapshot.map { _ in () }.eraseToAnyPublisher(),
-            openCodeStore.$snapshot.map { _ in () }.eraseToAnyPublisher(),
-            openRouterStore.$snapshot.map { _ in () }.eraseToAnyPublisher(),
-            grokStore.$snapshot.map { _ in () }.eraseToAnyPublisher(),
-            cursorStore.$snapshot.map { _ in () }.eraseToAnyPublisher(),
+            usage.$snapshot.map { _ in () }.eraseToAnyPublisher(),
             diskMonitor.objectWillChange.eraseToAnyPublisher(),
             speedTest.$result.map { _ in () }.eraseToAnyPublisher()
         )
@@ -152,14 +126,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .autoconnect()
             .sink { [weak self] _ in
                 self?.updateStatusTitle()
-            }
-            .store(in: &cancellables)
-
-        // OpenCode and OpenRouter only poll on their own while they're in the menu bar.
-        Timer.publish(every: 5 * 60, on: .main, in: .common)
-            .autoconnect()
-            .sink { [weak self] _ in
-                self?.refreshKeyedProvidersInMenuBar()
             }
             .store(in: &cancellables)
 
@@ -186,26 +152,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func refreshEnabledIfStale() {
-        let enabled = settings.enabledProviders
-        if enabled.contains(.claude) { store.refreshIfStale() }
-        if enabled.contains(.codex) { codexStore.refreshIfStale() }
-        if enabled.contains(.openCode) { openCodeStore.refreshIfStale() }
-        if enabled.contains(.openRouter) { openRouterStore.refreshIfStale() }
-        if enabled.contains(.grok) { grokStore.refreshIfStale() }
-        if enabled.contains(.cursor) { cursorStore.refreshIfStale() }
-    }
-
-    private func refreshKeyedProvidersInMenuBar() {
-        let sources = Set(settings.visibleMenuBarItems.map(\.source))
-        if sources.contains(.provider(.openCode)) { openCodeStore.refreshIfStale() }
-        if sources.contains(.provider(.openRouter)) { openRouterStore.refreshIfStale() }
+    private var visibleMenuBarItems: [MenuBarItem] {
+        settings.visibleMenuBarItems(providers: usage.availableProviders)
     }
 
     private func updateStatusTitle() {
         guard let button = statusItem?.button else { return }
 
-        let segments = settings.visibleMenuBarItems.map(segment(for:))
+        let segments = visibleMenuBarItems.map(segment(for:))
         if let image = MenuBarRenderer.image(for: segments, showsIcons: settings.showsMenuBarIcons) {
             button.image = image
         } else {
@@ -216,27 +170,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func segment(for item: MenuBarItem) -> MenuBarSegment {
         switch item {
-        case .claudeFiveHour: usage(item, store.snapshot?.fiveHour)
-        case .claudeWeekly: usage(item, store.snapshot?.weekly)
-        case .claudeFable: usage(item, store.snapshot?.fable)
-        case .codexFiveHour: usage(item, codexStore.snapshot?.fiveHour)
-        case .codexWeekly: usage(item, codexStore.snapshot?.weekly)
-        case .codexMonthly: usage(item, codexStore.snapshot?.monthly)
-        case .openCodeFiveHour: usage(item, openCodeStore.snapshot?.rolling?.usageWindow)
-        case .openCodeWeekly: usage(item, openCodeStore.snapshot?.weekly?.usageWindow)
-        case .openCodeMonthly: usage(item, openCodeStore.snapshot?.monthly?.usageWindow)
+        case .claudeFiveHour, .claudeWeekly, .claudeFable,
+             .codexFiveHour, .codexWeekly, .codexMonthly,
+             .openCodeFiveHour, .openCodeWeekly, .openCodeMonthly:
+            usageSegment(item, window(for: item))
         case .openRouterBalance:
-            MenuBarSegment(
-                source: item.source,
-                label: nil,
-                value: openRouterStore.snapshot?.formattedBalance ?? "$—",
-                color: openRouterStore.snapshot == nil ? .secondaryLabelColor : .labelColor
-            )
-        case .grokSuperGrok: usage(item, grokStore.snapshot?.superGrok)
-        case .grokBot: usage(item, grokStore.snapshot?.grokBot)
-        case .cursorTotal: usage(item, cursorStore.snapshot?.total)
-        case .cursorAuto: usage(item, cursorStore.snapshot?.auto)
-        case .cursorAPI: usage(item, cursorStore.snapshot?.api)
+            balanceSegment(item, usage.usage(for: .openRouter)?.balance)
         case .networkDownload: networkSpeed(item, speedTest.result?.download)
         case .networkUpload: networkSpeed(item, speedTest.result?.upload)
         case .diskRead: diskSpeed(item, diskMonitor.disk?.inbound)
@@ -244,8 +183,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func window(for item: MenuBarItem) -> UsageWindow? {
+        guard case .provider(let provider) = item.source, let windowID = item.windowID else { return nil }
+        return usage.usage(for: provider)?.window(windowID)
+    }
+
+    private func balanceSegment(_ item: MenuBarItem, _ balance: ProviderBalance?) -> MenuBarSegment {
+        MenuBarSegment(
+            source: item.source,
+            label: nil,
+            value: balance?.formatted ?? "$—",
+            color: balance == nil ? .secondaryLabelColor : .labelColor
+        )
+    }
+
     /// Turns yellow or red while the window is running ahead of an even pace.
-    private func usage(_ item: MenuBarItem, _ window: CodexUsageWindow?) -> MenuBarSegment {
+    private func usageSegment(_ item: MenuBarItem, _ window: UsageWindow?) -> MenuBarSegment {
         guard let window else {
             return MenuBarSegment(source: item.source, label: item.shortLabel, value: "—", color: .secondaryLabelColor)
         }
@@ -308,12 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let host = NSHostingController(
                 rootView: SettingsView(
                     settings: settings,
-                    claudeStore: store,
-                    codexStore: codexStore,
-                    openCodeStore: openCodeStore,
-                    openRouterStore: openRouterStore,
-                    grokStore: grokStore,
-                    cursorStore: cursorStore,
+                    usage: usage,
                     speedTest: speedTest
                 )
             )
@@ -336,7 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(nil)
         } else {
-            refreshEnabledIfStale()
+            usage.refreshIfStale()
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             startOutsideClickMonitor()
