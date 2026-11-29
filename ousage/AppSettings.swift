@@ -157,6 +157,8 @@ nonisolated enum MenuBarItem: String, CaseIterable, Codable, Identifiable, Senda
 
 @MainActor
 final class AppSettings: ObservableObject {
+    /// Providers the usage server reports but that are turned off here, e.g. a plan you no longer pay for.
+    @Published var hiddenProviders: Set<Provider> { didSet { save() } }
     @Published var enabledMonitors: Set<SystemMonitor> { didSet { save() } }
     @Published var menuBarItems: [MenuBarItem] { didSet { save() } }
     /// Labels typed in Settings, replacing an item's default prefix (e.g. "CW" instead of "W").
@@ -169,6 +171,7 @@ final class AppSettings: ObservableObject {
     private static let key = "settings.v1"
 
     private struct Stored: Codable {
+        var hiddenProviders: Set<Provider>
         var enabledMonitors: Set<SystemMonitor>
         var menuBarItems: [MenuBarItem]
         /// Optional so settings saved before custom labels existed still decode.
@@ -179,6 +182,7 @@ final class AppSettings: ObservableObject {
         var speedTestInterval: SpeedTestInterval?
 
         init(
+            hiddenProviders: Set<Provider> = [],
             enabledMonitors: Set<SystemMonitor>,
             menuBarItems: [MenuBarItem],
             menuBarLabels: [String: String]? = nil,
@@ -186,6 +190,7 @@ final class AppSettings: ObservableObject {
             colorsMenuBarByPace: Bool,
             speedTestInterval: SpeedTestInterval?
         ) {
+            self.hiddenProviders = hiddenProviders
             self.enabledMonitors = enabledMonitors
             self.menuBarItems = menuBarItems
             self.menuBarLabels = menuBarLabels
@@ -195,15 +200,27 @@ final class AppSettings: ObservableObject {
         }
 
         /// Skips menu bar items that no longer exist (Grok's and Cursor's) instead of resetting everything.
-        /// Settings saved before the usage server also hold `enabledProviders`, which is ignored now.
+        /// Settings saved before the usage server hold `enabledProviders` instead of `hiddenProviders`:
+        /// providers that were turned off then start hidden.
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
+            if let hidden = try container.decodeIfPresent([String].self, forKey: .hiddenProviders) {
+                hiddenProviders = Set(hidden.compactMap(Provider.init(rawValue:)))
+            } else if let enabled = try decoder.container(keyedBy: LegacyKeys.self).decodeIfPresent([String].self, forKey: .enabledProviders) {
+                hiddenProviders = Set(Provider.allCases).subtracting(enabled.compactMap(Provider.init(rawValue:)))
+            } else {
+                hiddenProviders = []
+            }
             enabledMonitors = Set(try container.decode([String].self, forKey: .enabledMonitors).compactMap(SystemMonitor.init(rawValue:)))
             menuBarItems = try container.decode([String].self, forKey: .menuBarItems).compactMap(MenuBarItem.init(rawValue:))
             menuBarLabels = try? container.decodeIfPresent([String: String].self, forKey: .menuBarLabels)
             showsMenuBarIcons = try container.decode(Bool.self, forKey: .showsMenuBarIcons)
             colorsMenuBarByPace = try container.decode(Bool.self, forKey: .colorsMenuBarByPace)
             speedTestInterval = try container.decodeIfPresent(SpeedTestInterval.self, forKey: .speedTestInterval)
+        }
+
+        private enum LegacyKeys: String, CodingKey {
+            case enabledProviders
         }
     }
 
@@ -220,6 +237,7 @@ final class AppSettings: ObservableObject {
                 speedTestInterval: .hour
             )
 
+        hiddenProviders = stored.hiddenProviders
         enabledMonitors = stored.enabledMonitors
         menuBarItems = stored.menuBarItems
         // Labels for items that no longer exist (like Grok's) are dropped.
@@ -245,10 +263,19 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    /// Whether a source can be shown: providers when the usage server reports them, monitors when they're on.
+    func shows(_ provider: Provider) -> Bool {
+        !hiddenProviders.contains(provider)
+    }
+
+    func setShown(_ shown: Bool, for provider: Provider) {
+        if shown { hiddenProviders.remove(provider) } else { hiddenProviders.insert(provider) }
+    }
+
+    /// Whether a source can be shown: providers when the usage server reports them and they aren't hidden,
+    /// monitors when they're on.
     func isAvailable(_ source: MenuBarSource, providers: Set<Provider>) -> Bool {
         switch source {
-        case .provider(let provider): providers.contains(provider)
+        case .provider(let provider): providers.contains(provider) && shows(provider)
         case .system(let monitor): enabledMonitors.contains(monitor)
         }
     }
@@ -299,6 +326,7 @@ final class AppSettings: ObservableObject {
 
     private func save() {
         let stored = Stored(
+            hiddenProviders: hiddenProviders,
             enabledMonitors: enabledMonitors,
             menuBarItems: menuBarItems,
             menuBarLabels: Dictionary(uniqueKeysWithValues: menuBarLabels.map { ($0.key.rawValue, $0.value) }),

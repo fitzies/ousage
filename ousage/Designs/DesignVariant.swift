@@ -199,7 +199,7 @@ extension PopoverModel {
         openSettings: @escaping () -> Void
     ) -> PopoverModel {
         let providers: [Panel] = usage.providers.compactMap { provider in
-            guard let known = provider.provider else { return nil }
+            guard let known = provider.provider, settings.shows(known) else { return nil }
 
             var panel = Panel(source: .provider(known), subtitle: provider.plan, fetchedAt: provider.fetchedAt)
             panel.metrics = provider.windows.map { window in
@@ -242,7 +242,7 @@ extension PopoverModel {
         } else if usage.snapshot == nil {
             Notice(text: "Connecting to the usage server…", isWarning: false)
         } else if providers.isEmpty {
-            Notice(text: "The usage server found no provider logins.", isWarning: false)
+            Notice(text: usage.providers.isEmpty ? "The usage server found no provider logins." : "All providers are turned off in Settings.", isWarning: false)
         } else {
             nil
         }

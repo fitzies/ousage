@@ -12,7 +12,8 @@ type ClaudeLogin = { token: string; plan: string | null };
 export const claude: Provider<ClaudeLogin> = {
   id: "claude",
   name: "Claude",
-  intervalMs: 2 * 60_000,
+  // The usage endpoint is rate limited per account, and T3 and Claude Code call it too.
+  intervalMs: 3 * 60_000,
 
   async detect() {
     const configDir = envPath("CLAUDE_CONFIG_DIR") ?? join(home, ".claude");
@@ -37,7 +38,8 @@ export const claude: Provider<ClaudeLogin> = {
       "Claude",
     );
     if (status === 401 || status === 403) throw new ProviderError("Claude rejected the stored token. Run `claude` to sign in again.");
-    if (status === 429) throw new ProviderError("Claude is rate limiting usage checks.", retryAfterMs(headers, 5 * 60_000));
+    // Anthropic sends `retry-after: 0`, which doesn't mean "try straight away".
+    if (status === 429) throw new ProviderError("Claude is rate limiting usage checks.", Math.max(5 * 60_000, retryAfterMs(headers, 0)));
     if (status < 200 || status >= 300 || typeof body !== "object" || !body) {
       throw new ProviderError(`Claude usage request failed (HTTP ${status}).`);
     }

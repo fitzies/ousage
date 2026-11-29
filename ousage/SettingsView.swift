@@ -110,7 +110,7 @@ struct SettingsView: View {
                         case .menuBar:
                             MenuBarPane(settings: settings, usage: usage)
                         case .providers:
-                            ProvidersPane(usage: usage)
+                            ProvidersPane(settings: settings, usage: usage)
                         case .system:
                             SystemPane(settings: settings, speedTest: speedTest)
                         case .about:
@@ -769,6 +769,7 @@ private struct FlowLayout: Layout {
 // MARK: - Providers
 
 private struct ProvidersPane: View {
+    @ObservedObject var settings: AppSettings
     @ObservedObject var usage: UsageServerStore
     @State private var serverURL = ""
 
@@ -810,16 +811,25 @@ private struct ProvidersPane: View {
                     SettingsRow {
                         providerLabel(provider)
                     } control: {
-                        if provider.error != nil {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                                .help(provider.error ?? "")
+                        HStack(spacing: 10) {
+                            if provider.error != nil {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                    .help(provider.error ?? "")
+                            }
+                            if let known = provider.provider {
+                                SettingsSwitch(isOn: Binding(
+                                    get: { settings.shows(known) },
+                                    set: { settings.setShown($0, for: known) }
+                                ))
+                                .help("Show in the popup and menu bar")
+                            }
                         }
                     }
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("A provider appears when the server finds a login for it: Claude Code, the Codex CLI, an OpenCode Go key, or an OpenRouter key.")
+                    Text("A provider appears when the server finds a login for it: Claude Code, the Codex CLI, an OpenCode Go key, or an OpenRouter key. Turn one off to hide it here, for example a plan you no longer pay for.")
                     ForEach(usage.providers.filter { $0.error != nil }) { provider in
                         Text("\(provider.name): \(provider.error ?? "")").foregroundStyle(.orange)
                     }

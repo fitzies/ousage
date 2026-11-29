@@ -26,11 +26,15 @@ type State = {
   lastAttemptAt: number;
   /** Set when the provider asked us to wait (HTTP 429). A manual refresh doesn't skip it. */
   blockedUntil: number;
+  /** Rate-limit failures in a row. Each one doubles the wait, up to `maxBackoffMs`. */
+  rateLimitStreak: number;
   running: Promise<void> | null;
 };
 
+const maxBackoffMs = 30 * 60_000;
+
 const states = new Map<string, State>(
-  providers.map((p) => [p.id, { usage: null, nextAt: 0, lastAttemptAt: 0, blockedUntil: 0, running: null }]),
+  providers.map((p) => [p.id, { usage: null, nextAt: 0, lastAttemptAt: 0, blockedUntil: 0, rateLimitStreak: 0, running: null }]),
 );
 
 function log(message: string) {
@@ -63,6 +67,7 @@ async function poll(provider: Provider<any>, state: State): Promise<void> {
     };
     state.nextAt = Date.now() + provider.intervalMs;
     state.blockedUntil = 0;
+    state.rateLimitStreak = 0;
     log(`${provider.id}: ok (${reading.windows.map((w) => `${w.label} ${Math.round(w.usedPercent)}%`).join(", ") || "balance"})`);
   } catch (error) {
     if (error instanceof NotAvailable) {
@@ -83,7 +88,9 @@ async function poll(provider: Provider<any>, state: State): Promise<void> {
       windows: previous?.windows ?? [],
       balance: previous?.balance ?? null,
     };
-    const retryAfter = error instanceof ProviderError ? (error.retryAfterMs ?? 0) : 0;
+    const asked = error instanceof ProviderError ? (error.retryAfterMs ?? 0) : 0;
+    state.rateLimitStreak = asked ? state.rateLimitStreak + 1 : 0;
+    const retryAfter = asked ? Math.min(maxBackoffMs, asked * 2 ** (state.rateLimitStreak - 1)) : 0;
     const waitMs = Math.max(provider.intervalMs, retryAfter);
     state.nextAt = Date.now() + waitMs;
     state.blockedUntil = retryAfter ? Date.now() + retryAfter : 0;
@@ -147,6 +154,16 @@ function save(): Promise<void> {
   return saving;
 }
 
+/** Snapshots saved before window ids were the same for every provider used `seven_day` and `rolling`, without short labels. */
+function upgradeWindow(window: UsageWindow): UsageWindow {
+  const id = window.id === "seven_day" ? "weekly" : window.id === "rolling" ? "five_hour" : window.id;
+  if (id === window.id && window.shortLabel) return window;
+  const shortLabel =
+    window.shortLabel ??
+    (id === "five_hour" ? "5h" : id === "weekly" ? "Week" : id === "monthly" ? "Month" : window.label.replace(/^Weekly · /, ""));
+  return { ...window, id, shortLabel };
+}
+
 /**
  * Shows the last saved values straight after a restart. A provider fetched recently waits out the rest
  * of its interval, so restarts don't add calls (Claude rate limits them).
@@ -158,7 +175,7 @@ async function load() {
       const state = states.get(usage.id);
       const provider = providers.find((p) => p.id === usage.id);
       if (!state || !provider) continue;
-      state.usage = usage;
+      state.usage = { ...usage, windows: (usage.windows ?? []).map(upgradeWindow) };
       const fetchedAt = usage.fetchedAt ? Date.parse(usage.fetchedAt) : NaN;
       if (Number.isFinite(fetchedAt)) state.nextAt = Math.min(fetchedAt + provider.intervalMs, Date.now() + provider.intervalMs);
     }
