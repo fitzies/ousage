@@ -1,0 +1,206 @@
+import { createServer, type ServerResponse } from "node:http";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
+import { dirname, join } from "node:path";
+import { claude } from "./providers/claude.ts";
+import { codex } from "./providers/codex.ts";
+import { opencode } from "./providers/opencode.ts";
+import { openrouter } from "./providers/openrouter.ts";
+import { NotAvailable, ProviderError, type Provider, type ProviderUsage, type Snapshot, type UsageWindow } from "./types.ts";
+import { envPath, home } from "./util.ts";
+
+const providers: Provider<any>[] = [claude, codex, opencode, openrouter];
+
+const host = envPath("OUSAGE_HOST") ?? "127.0.0.1";
+const port = Number(envPath("OUSAGE_PORT") ?? 8741);
+const snapshotFile = join(envPath("XDG_STATE_HOME") ?? join(home, ".local/state"), "ousage", "snapshot.json");
+
+/** How soon to look again for a login that isn't there yet. */
+const detectIntervalMs = 60_000;
+/** A manual refresh skips providers fetched more recently than this. */
+const refreshCooldownMs = 30_000;
+
+type State = {
+  usage: ProviderUsage | null;
+  nextAt: number;
+  lastAttemptAt: number;
+  running: Promise<void> | null;
+};
+
+const states = new Map<string, State>(
+  providers.map((p) => [p.id, { usage: null, nextAt: 0, lastAttemptAt: 0, running: null }]),
+);
+
+function log(message: string) {
+  console.log(`${new Date().toISOString()} ${message}`);
+}
+
+async function poll(provider: Provider<any>, state: State): Promise<void> {
+  state.lastAttemptAt = Date.now();
+
+  const detected = await provider.detect().catch(() => null);
+  if (!detected) {
+    if (state.usage) log(`${provider.id}: login not found, hiding`);
+    state.usage = null;
+    state.nextAt = Date.now() + detectIntervalMs;
+    return;
+  }
+
+  const previous = state.usage;
+  try {
+    const reading = await provider.fetch(detected.login);
+    state.usage = {
+      id: provider.id,
+      name: provider.name,
+      plan: reading.plan ?? previous?.plan ?? null,
+      source: detected.source,
+      fetchedAt: new Date().toISOString(),
+      error: null,
+      windows: reading.windows,
+      balance: reading.balance ?? null,
+    };
+    state.nextAt = Date.now() + provider.intervalMs;
+    log(`${provider.id}: ok (${reading.windows.map((w) => `${w.label} ${Math.round(w.usedPercent)}%`).join(", ") || "balance"})`);
+  } catch (error) {
+    if (error instanceof NotAvailable) {
+      if (previous) log(`${provider.id}: ${error.message} Hiding.`);
+      state.usage = null;
+      state.nextAt = Date.now() + Math.max(provider.intervalMs, 10 * detectIntervalMs);
+      return;
+    }
+    const message = error instanceof ProviderError ? error.message : `Unexpected error: ${(error as Error).message}`;
+    // Keep the last good values and say why they aren't updating.
+    state.usage = {
+      id: provider.id,
+      name: provider.name,
+      plan: previous?.plan ?? null,
+      source: detected.source,
+      fetchedAt: previous?.fetchedAt ?? null,
+      error: message,
+      windows: previous?.windows ?? [],
+      balance: previous?.balance ?? null,
+    };
+    const retryAfter = error instanceof ProviderError ? (error.retryAfterMs ?? 0) : 0;
+    state.nextAt = Date.now() + Math.max(provider.intervalMs, retryAfter);
+    log(`${provider.id}: ${message}`);
+  }
+}
+
+function run(provider: Provider<any>, state: State): Promise<void> {
+  state.running ??= poll(provider, state).finally(() => {
+    state.running = null;
+    void save();
+  });
+  return state.running;
+}
+
+function tick() {
+  const now = Date.now();
+  for (const provider of providers) {
+    const state = states.get(provider.id)!;
+    if (!state.running && state.nextAt <= now) void run(provider, state);
+  }
+}
+
+/** Windows whose reset time has passed have rolled over to 0%. Fixed-cadence windows move to their next reset. */
+function rolledOver(window: UsageWindow, now: number): UsageWindow {
+  if (!window.resetsAt) return window;
+  const resetsAt = Date.parse(window.resetsAt);
+  if (resetsAt > now) return window;
+
+  // The 5-hour window only starts again on next use, so its next reset isn't known.
+  const periodMs = window.windowMinutes && window.windowMinutes > 302 ? window.windowMinutes * 60_000 : 0;
+  const next = periodMs ? resetsAt + (Math.floor((now - resetsAt) / periodMs) + 1) * periodMs : null;
+  return { ...window, usedPercent: 0, resetsAt: next ? new Date(next).toISOString() : null };
+}
+
+function snapshot(): Snapshot {
+  const now = Date.now();
+  return {
+    version: 1,
+    host: hostname(),
+    generatedAt: new Date(now).toISOString(),
+    providers: providers.flatMap((p) => {
+      const usage = states.get(p.id)!.usage;
+      return usage ? [{ ...usage, windows: usage.windows.map((w) => rolledOver(w, now)) }] : [];
+    }),
+  };
+}
+
+let saving: Promise<void> = Promise.resolve();
+function save(): Promise<void> {
+  saving = saving.then(async () => {
+    try {
+      await mkdir(dirname(snapshotFile), { recursive: true });
+      const temporary = `${snapshotFile}.tmp`;
+      await writeFile(temporary, JSON.stringify(snapshot(), null, 2), { mode: 0o600 });
+      await rename(temporary, snapshotFile);
+    } catch (error) {
+      log(`could not save snapshot: ${(error as Error).message}`);
+    }
+  });
+  return saving;
+}
+
+/** Shows the last saved values straight after a restart, until the first fetches finish. */
+async function load() {
+  try {
+    const saved = JSON.parse(await readFile(snapshotFile, "utf8")) as Snapshot;
+    for (const usage of saved.providers ?? []) {
+      const state = states.get(usage.id);
+      if (state) state.usage = usage;
+    }
+  } catch {}
+}
+
+/** Fetches every provider not fetched in the last 30 seconds, then waits (up to 20 seconds) for them. */
+async function refreshAll(): Promise<void> {
+  const now = Date.now();
+  const runs = providers.map((provider) => {
+    const state = states.get(provider.id)!;
+    if (state.running) return state.running;
+    if (now - state.lastAttemptAt < refreshCooldownMs) return Promise.resolve();
+    return run(provider, state);
+  });
+  await Promise.race([Promise.all(runs), new Promise((resolve) => setTimeout(resolve, 20_000))]);
+}
+
+function send(response: ServerResponse, status: number, body: unknown) {
+  response.writeHead(status, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": "*",
+  });
+  response.end(JSON.stringify(body));
+}
+
+const server = createServer(async (request, response) => {
+  const path = new URL(request.url ?? "/", "http://localhost").pathname;
+  try {
+    if (request.method === "GET" && path === "/usage") return send(response, 200, snapshot());
+    if (request.method === "POST" && path === "/refresh") {
+      await refreshAll();
+      return send(response, 200, snapshot());
+    }
+    if (request.method === "GET" && path === "/health") return send(response, 200, { ok: true });
+    if (request.method === "OPTIONS") {
+      response.writeHead(204, { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST" });
+      return response.end();
+    }
+    send(response, 404, { error: "Not found" });
+  } catch (error) {
+    send(response, 500, { error: (error as Error).message });
+  }
+});
+
+await load();
+server.listen(port, host, () => log(`ousage server listening on http://${host}:${port}`));
+tick();
+setInterval(tick, 5_000);
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    server.close();
+    void save().finally(() => process.exit(0));
+  });
+}
