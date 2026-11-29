@@ -24,11 +24,13 @@ type State = {
   usage: ProviderUsage | null;
   nextAt: number;
   lastAttemptAt: number;
+  /** Set when the provider asked us to wait (HTTP 429). A manual refresh doesn't skip it. */
+  blockedUntil: number;
   running: Promise<void> | null;
 };
 
 const states = new Map<string, State>(
-  providers.map((p) => [p.id, { usage: null, nextAt: 0, lastAttemptAt: 0, running: null }]),
+  providers.map((p) => [p.id, { usage: null, nextAt: 0, lastAttemptAt: 0, blockedUntil: 0, running: null }]),
 );
 
 function log(message: string) {
@@ -60,6 +62,7 @@ async function poll(provider: Provider<any>, state: State): Promise<void> {
       balance: reading.balance ?? null,
     };
     state.nextAt = Date.now() + provider.intervalMs;
+    state.blockedUntil = 0;
     log(`${provider.id}: ok (${reading.windows.map((w) => `${w.label} ${Math.round(w.usedPercent)}%`).join(", ") || "balance"})`);
   } catch (error) {
     if (error instanceof NotAvailable) {
@@ -83,6 +86,7 @@ async function poll(provider: Provider<any>, state: State): Promise<void> {
     const retryAfter = error instanceof ProviderError ? (error.retryAfterMs ?? 0) : 0;
     const waitMs = Math.max(provider.intervalMs, retryAfter);
     state.nextAt = Date.now() + waitMs;
+    state.blockedUntil = retryAfter ? Date.now() + retryAfter : 0;
     log(`${provider.id}: ${message} Trying again in ${Math.round(waitMs / 60_000)} min.`);
   }
 }
@@ -167,7 +171,7 @@ async function refreshAll(): Promise<void> {
   const runs = providers.map((provider) => {
     const state = states.get(provider.id)!;
     if (state.running) return state.running;
-    if (now - state.lastAttemptAt < refreshCooldownMs) return Promise.resolve();
+    if (now - state.lastAttemptAt < refreshCooldownMs || now < state.blockedUntil) return Promise.resolve();
     return run(provider, state);
   });
   await Promise.race([Promise.all(runs), new Promise((resolve) => setTimeout(resolve, 20_000))]);
