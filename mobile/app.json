@@ -1,0 +1,78 @@
+{
+  "expo": {
+    "name": "ousage",
+    "slug": "ousage",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.ojf.ousage.ios",
+      "appleTeamId": "36D6XL42WL",
+      "config": {
+        "usesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      [
+        "./plugins/withUsageWidgets",
+        {
+          "groupIdentifier": "group.com.ojf.ousage.ios"
+        }
+      ]
+    ],
+    "scheme": "ousage",
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "ExpoWidgetsTarget",
+                  "bundleIdentifier": "com.ojf.ousage.ios.ExpoWidgetsTarget",
+                  "entitlements": {
+                    "com.apple.security.application-groups": [
+                      "group.com.ojf.ousage.ios"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "projectId": "c28c17f6-883c-495e-8f41-22e4b5d9594b"
+      }
+    },
+    "owner": "olif14",
+    "updates": {
+      "url": "https://u.expo.dev/c28c17f6-883c-495e-8f41-22e4b5d9594b"
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    }
+  }
+}
