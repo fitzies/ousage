@@ -135,6 +135,7 @@ struct PopoverModel {
             switch source {
             case .provider(.claude): Color(red: 0.85, green: 0.47, blue: 0.34)
             case .provider(.codex): Color(red: 0.06, green: 0.64, blue: 0.52)
+            case .provider(.antigravity): Color(red: 0.26, green: 0.52, blue: 0.96)
             case .provider(.openCode): Color(red: 0.25, green: 0.56, blue: 0.95)
             case .provider(.openRouter): Color(red: 0.55, green: 0.38, blue: 0.85)
             case .monitor(.network): Color(red: 0.20, green: 0.66, blue: 0.86)

@@ -2,6 +2,7 @@ import { createServer, type ServerResponse } from "node:http";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
+import { antigravity } from "./providers/antigravity.ts";
 import { claude } from "./providers/claude.ts";
 import { codex } from "./providers/codex.ts";
 import { opencode } from "./providers/opencode.ts";
@@ -9,7 +10,7 @@ import { openrouter } from "./providers/openrouter.ts";
 import { NotAvailable, ProviderError, type Preferences, type Provider, type ProviderUsage, type Snapshot, type UsageWindow } from "./types.ts";
 import { envPath, home } from "./util.ts";
 
-const providers: Provider<any>[] = [claude, codex, opencode, openrouter];
+const providers: Provider<any>[] = [claude, codex, antigravity, opencode, openrouter];
 
 const host = envPath("OUSAGE_HOST") ?? "127.0.0.1";
 const port = Number(envPath("OUSAGE_PORT") ?? 8741);

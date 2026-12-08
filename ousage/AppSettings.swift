@@ -11,6 +11,7 @@ import Foundation
 nonisolated enum Provider: String, CaseIterable, Codable, Identifiable, Sendable {
     case claude
     case codex
+    case antigravity
     case openCode
     case openRouter
 
@@ -21,6 +22,7 @@ nonisolated enum Provider: String, CaseIterable, Codable, Identifiable, Sendable
         switch serverID {
         case "claude": self = .claude
         case "codex": self = .codex
+        case "antigravity": self = .antigravity
         case "opencode": self = .openCode
         case "openrouter": self = .openRouter
         default: return nil
@@ -31,6 +33,7 @@ nonisolated enum Provider: String, CaseIterable, Codable, Identifiable, Sendable
         switch self {
         case .claude: "Claude"
         case .codex: "Codex"
+        case .antigravity: "Antigravity"
         case .openCode: "OpenCode Go"
         case .openRouter: "OpenRouter"
         }
@@ -40,6 +43,7 @@ nonisolated enum Provider: String, CaseIterable, Codable, Identifiable, Sendable
         switch self {
         case .claude: "ClaudeIcon"
         case .codex: "CodexIcon"
+        case .antigravity: "AntigravityIcon"
         case .openCode: "OpenCodeIcon"
         case .openRouter: "OpenRouterIcon"
         }
@@ -87,6 +91,7 @@ nonisolated enum MenuBarItem: String, CaseIterable, Codable, Identifiable, Senda
     case codexFiveHour
     case codexWeekly
     case codexMonthly
+    case antigravityWeekly
     case openCodeFiveHour
     case openCodeWeekly
     case openCodeMonthly
@@ -102,6 +107,7 @@ nonisolated enum MenuBarItem: String, CaseIterable, Codable, Identifiable, Senda
         switch self {
         case .claudeFiveHour, .claudeWeekly, .claudeFable: .provider(.claude)
         case .codexFiveHour, .codexWeekly, .codexMonthly: .provider(.codex)
+        case .antigravityWeekly: .provider(.antigravity)
         case .openCodeFiveHour, .openCodeWeekly, .openCodeMonthly: .provider(.openCode)
         case .openRouterBalance: .provider(.openRouter)
         case .networkDownload, .networkUpload: .system(.network)
@@ -113,7 +119,7 @@ nonisolated enum MenuBarItem: String, CaseIterable, Codable, Identifiable, Senda
     var windowID: String? {
         switch self {
         case .claudeFiveHour, .codexFiveHour, .openCodeFiveHour: "five_hour"
-        case .claudeWeekly, .codexWeekly, .openCodeWeekly: "weekly"
+        case .claudeWeekly, .codexWeekly, .antigravityWeekly, .openCodeWeekly: "weekly"
         case .claudeFable: "weekly_fable"
         case .codexMonthly, .openCodeMonthly: "monthly"
         case .openRouterBalance, .networkDownload, .networkUpload, .diskRead, .diskWrite: nil
@@ -124,7 +130,7 @@ nonisolated enum MenuBarItem: String, CaseIterable, Codable, Identifiable, Senda
     var title: String {
         switch self {
         case .claudeFiveHour, .codexFiveHour, .openCodeFiveHour: "5h"
-        case .claudeWeekly, .codexWeekly, .openCodeWeekly: "Week"
+        case .claudeWeekly, .codexWeekly, .antigravityWeekly, .openCodeWeekly: "Week"
         case .claudeFable: "Fable"
         case .codexMonthly, .openCodeMonthly: "Month"
         case .openRouterBalance: "Balance"
@@ -139,7 +145,7 @@ nonisolated enum MenuBarItem: String, CaseIterable, Codable, Identifiable, Senda
     var shortLabel: String? {
         switch self {
         case .claudeFiveHour, .codexFiveHour, .openCodeFiveHour: "H"
-        case .claudeWeekly, .codexWeekly, .openCodeWeekly: "W"
+        case .claudeWeekly, .codexWeekly, .antigravityWeekly, .openCodeWeekly: "W"
         case .claudeFable: "F"
         case .codexMonthly, .openCodeMonthly: "M"
         case .openRouterBalance: nil

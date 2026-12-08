@@ -20,7 +20,7 @@ export type Balance = {
   currency: "USD";
 };
 
-export type ProviderID = "claude" | "codex" | "opencode" | "openrouter";
+export type ProviderID = "claude" | "codex" | "antigravity" | "opencode" | "openrouter";
 
 /** What the apps show for one provider. */
 export type ProviderUsage = {
