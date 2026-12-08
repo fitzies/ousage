@@ -204,6 +204,7 @@ private extension Provider {
         switch self {
         case .claude: Color(red: 0.85, green: 0.47, blue: 0.34)
         case .codex: Color(red: 0.06, green: 0.64, blue: 0.5)
+        case .antigravity: Color(red: 0.26, green: 0.52, blue: 0.96)
         case .openCode: Color(white: 0.3)
         case .openRouter: Color(red: 0.39, green: 0.4, blue: 0.95)
         }
@@ -829,7 +830,7 @@ private struct ProvidersPane: View {
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("A provider appears when the server finds a login for it: Claude Code, the Codex CLI, an OpenCode Go key, or an OpenRouter key. Turn one off to hide it here and on your iPhone, for example a plan you no longer pay for.")
+                    Text("A provider appears when the server finds a login for it: Claude Code, the Codex CLI, the Antigravity CLI (agy), an OpenCode Go key, or an OpenRouter key. Turn one off to hide it here and on your iPhone, for example a plan you no longer pay for.")
                     ForEach(usage.providers.filter { $0.error != nil }) { provider in
                         Text("\(provider.name): \(provider.error ?? "")").foregroundStyle(.orange)
                     }

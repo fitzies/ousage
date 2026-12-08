@@ -172,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch item {
         case .claudeFiveHour, .claudeWeekly, .claudeFable,
              .codexFiveHour, .codexWeekly, .codexMonthly,
+             .antigravityWeekly,
              .openCodeFiveHour, .openCodeWeekly, .openCodeMonthly:
             usageSegment(item, window(for: item))
         case .openRouterBalance:

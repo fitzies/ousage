@@ -12,6 +12,7 @@ A provider appears only when the server finds a way to read it. The server check
 | --- | --- | --- |
 | Claude | `~/.claude/.credentials.json` (Claude Code login) | 2 min |
 | Codex | the `codex` CLI, or `~/.codex/auth.json` | 2 min |
+| Antigravity | the `agy` CLI, signed in (reads `agy usage --json`) | 5 min |
 | OpenCode Go | a Go key in OpenCode's `auth.json` or `opencode.db`. A general key that has no Go usage is hidden | 5 min |
 | OpenRouter | `OPENROUTER_API_KEY`, `~/.config/openrouter/api_key`, or OpenCode's `openrouter` key | 10 min |
 
